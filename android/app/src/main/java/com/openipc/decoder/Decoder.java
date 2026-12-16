@@ -29,6 +29,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -116,6 +117,8 @@ public class Decoder extends Activity
     // Quad audio (#12): the cell whose sound plays, -1 for none
     private int quadAudio = -1;
     private final TextView[] quadAudioBadges = new TextView[CELL_COUNT];
+    /** Persistent camera-name label at the bottom of each visible grid tile. */
+    private final TextView[] quadNames = new TextView[CELL_COUNT];
     /** Small text in each cell's corner: stats while playing, otherwise the status (#80, #82). */
     private final TextView[] quadStats = new TextView[CELL_COUNT];
     /** Debug text in every cell (menu D), or in none (#92). */
@@ -1097,6 +1100,7 @@ public class Decoder extends Activity
         quadContainer.removeAllViews();
         Arrays.fill(quadViews, null);
         Arrays.fill(quadAudioBadges, null);
+        Arrays.fill(quadNames, null);
         Arrays.fill(quadStats, null);
         Arrays.fill(quadSelectFrames, null);
         quadContainer.removeCallbacks(hideQuadSelection);
@@ -1152,6 +1156,20 @@ public class Decoder extends Activity
                 sp.setMargins(dp(2), dp(2), dp(2), dp(2));
                 cell.addView(stats, sp);
                 quadStats[idx] = stats;
+                TextView name = new TextView(this);
+                name.setTextColor(Color.WHITE);
+                name.setTextSize(12);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.END);
+                name.setGravity(Gravity.CENTER_VERTICAL);
+                name.setPadding(dp(6), dp(2), dp(6), dp(2));
+                name.setBackgroundColor(0x99000000);
+                int slot = idx == U_CELL ? -1 : gridPage * PAGE_SIZE + idx;
+                name.setText(slot < 0 ? "RTP input" : cameraName(slot));
+                FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, dp(24), Gravity.BOTTOM | Gravity.START);
+                cell.addView(name, np);
+                quadNames[idx] = name;
                 // The cell a remote's long OK acts on (#263): a frame, no fill, above the video
                 View frame = new View(this);
                 GradientDrawable border = new GradientDrawable();
@@ -1344,6 +1362,12 @@ public class Decoder extends Activity
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
         if (quadStats[i] != null) quadStats[i].bringToFront();
+        if (quadNames[i] != null) quadNames[i].bringToFront();
+    }
+
+    private String cameraName(int slot) {
+        return getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("camera_name_" + slot, "Camera " + (slot + 1));
     }
 
     // ====================== Cell stats and decoder load (#80, #82, #83) ======================
