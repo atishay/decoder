@@ -23,7 +23,7 @@ public final class WatchdogService extends Service {
     private int missingChecks;
 
     static void start(Context context) {
-        if (!BootReceiver.enabled(context)) return;
+        if (!BootReceiver.enabled(context) && !BootReceiver.forceForeground(context)) return;
         Intent i = new Intent(context, WatchdogService.class);
         try {
             if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i);
