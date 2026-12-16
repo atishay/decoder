@@ -48,6 +48,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -116,6 +117,10 @@ public class Decoder extends Activity
     private final SurfaceView[] quadViews = new SurfaceView[CELL_COUNT];
     /** A camera has rendered at least one frame; preserve that frame during short reconnects. */
     private final boolean[] quadHadFrame = new boolean[CELL_COUNT];
+    /** Last successful per-camera PixelCopy frame, used behind the offline overlay. */
+    private final Bitmap[] quadLastFrames = new Bitmap[CELL_COUNT];
+    private final ImageView[] quadFallbackViews = new ImageView[CELL_COUNT];
+    private final boolean[] quadSnapshotPending = new boolean[CELL_COUNT];
     // Quad audio (#12): the cell whose sound plays, -1 for none
     private int quadAudio = -1;
     private final TextView[] quadAudioBadges = new TextView[CELL_COUNT];
@@ -1198,6 +1203,9 @@ public class Decoder extends Activity
         quadContainer.removeAllViews();
         Arrays.fill(quadViews, null);
         Arrays.fill(quadHadFrame, false);
+        Arrays.fill(quadLastFrames, null);
+        Arrays.fill(quadFallbackViews, null);
+        Arrays.fill(quadSnapshotPending, false);
         Arrays.fill(quadAudioBadges, null);
         Arrays.fill(quadNames, null);
         Arrays.fill(quadStats, null);
@@ -1222,6 +1230,13 @@ public class Decoder extends Activity
                 cell.addView(quadViews[idx], new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
+                ImageView fallback = new ImageView(this);
+                fallback.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                fallback.setVisibility(View.GONE);
+                cell.addView(fallback, new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
+                quadFallbackViews[idx] = fallback;
                 // Long press selects the cell whose audio plays (#12); the U cell has video only
                 if (idx != U_CELL) {
                     quadViews[idx].setOnLongClickListener(v -> {
@@ -1454,7 +1469,11 @@ public class Decoder extends Activity
             quadContainer.postDelayed(() -> {
                 if (i >= quadViews.length || !quadHadFrame[i] || quadViews[i] == null) return;
                 showQuadOverlayNow(i);
-                if (quadStats[i] != null) quadStats[i].setText("OFFLINE");
+                if (quadStats[i] != null) {
+                    quadStats[i].setText("OFFLINE");
+                    quadStats[i].setVisibility(View.VISIBLE);
+                    quadStats[i].bringToFront();
+                }
             }, 5000);
             return;
         }
@@ -1465,6 +1484,14 @@ public class Decoder extends Activity
         SurfaceView t = quadViews[i];
         if (t == null) return;
         FrameLayout cell = (FrameLayout) t.getParent();
+        ImageView fallback = quadFallbackViews[i];
+        Bitmap last = quadLastFrames[i];
+        if (i != U_CELL && fallback != null && last != null) {
+            t.setVisibility(View.GONE);
+            fallback.setImageBitmap(last);
+            fallback.setVisibility(View.VISIBLE);
+            fallback.bringToFront();
+        }
         View overlay = cell.findViewWithTag("quad_overlay_" + i);
         if (overlay == null) {
             // The U cell explains where to send the stream until the first frame (#87)
@@ -1474,7 +1501,8 @@ public class Decoder extends Activity
             overlay.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
-            overlay.setBackgroundColor(i == U_CELL ? Color.BLACK : 0xCC000000);
+            overlay.setBackgroundColor(i == U_CELL ? Color.BLACK
+                    : last != null ? 0x66000000 : 0xCC000000);
             cell.addView(overlay);
         } else if (i == U_CELL) {
             ((TextView) overlay).setText(udpHintText(NetInfo.udpAddresses(), UDP_RTP_PORT));
@@ -1771,11 +1799,36 @@ public class Decoder extends Activity
     private void removeQuadOverlay(int index) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
         if (index != U_CELL) quadHadFrame[index] = true;
+        if (index != U_CELL) captureQuadFrame(index);
         SurfaceView t = quadViews[index];
+        t.setVisibility(View.VISIBLE);
+        if (quadFallbackViews[index] != null) quadFallbackViews[index].setVisibility(View.GONE);
         View overlay = ((View) t.getParent()).findViewWithTag("quad_overlay_" + index);
         if (overlay != null) {
             overlay.setVisibility(View.GONE);
         }
+    }
+
+    /** Periodically cache a camera frame so a reconnect never exposes a black SurfaceView. */
+    private void captureQuadFrame(int index) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || index < 0
+                || index >= quadViews.length || quadViews[index] == null
+                || quadSnapshotPending[index]) return;
+        SurfaceView view = quadViews[index];
+        if (!view.getHolder().getSurface().isValid() || view.getWidth() <= 0 || view.getHeight() <= 0) return;
+        quadSnapshotPending[index] = true;
+        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        PixelCopy.request(view, bitmap, result -> {
+            quadSnapshotPending[index] = false;
+            if (result == PixelCopy.SUCCESS) {
+                Bitmap old = quadLastFrames[index];
+                quadLastFrames[index] = bitmap;
+                if (old != null && !old.isRecycled()) old.recycle();
+            } else if (!bitmap.isRecycled()) {
+                bitmap.recycle();
+            }
+            if (quadHadFrame[index]) quadContainer.postDelayed(() -> captureQuadFrame(index), 5000);
+        }, new Handler(Looper.getMainLooper()));
     }
 
     // ====================== Debug HTTP server (#96) ======================
