@@ -74,6 +74,10 @@ class RtspClient implements RtspSession.Callback {
         session.configure(host, userAgent, true, transport);
     }
 
+    void configure(String host, String userAgent, Transport.Mode transport, String fallbackIp) {
+        session.configure(host, userAgent, true, transport, fallbackIp);
+    }
+
     boolean isActive() { return session.isActive(); }
     /** RTP over UDP or multicast at the moment (#128). */
     boolean playsOverUdp() { return session.playsOverUdp(); }

@@ -134,6 +134,7 @@ class RtspSession {
     private volatile long lastPacketMs;
     private volatile long streamBytes;
     private volatile long bitrateMarkNs;
+    private String fallbackIp = "";
 
     RtspSession(String tag, Callback callback) {
         this.tag = tag;
@@ -146,6 +147,10 @@ class RtspSession {
     }
 
     void configure(String url, String userAgent, boolean withAudio, Transport.Mode mode) {
+        configure(url, userAgent, withAudio, mode, "");
+    }
+
+    void configure(String url, String userAgent, boolean withAudio, Transport.Mode mode, String fallbackIp) {
         if (!java.util.Objects.equals(url, this.url)) {
             // Another camera: its rotation is logged again (#200), and the heartbeat counts
             // of the previous one leave /stats.json (Qodo on #188). A heartbeat still running
@@ -163,6 +168,7 @@ class RtspSession {
         this.userAgent = userAgent != null ? userAgent : "";
         this.withAudio = withAudio;
         this.mode = mode != null ? mode : Transport.Mode.TCP;
+        this.fallbackIp = fallbackIp == null ? "" : fallbackIp.trim();
     }
 
     /** Keyed by mode too: a failed multicast says nothing about unicast UDP. */
@@ -383,7 +389,7 @@ class RtspSession {
         UdpHeartbeat hb = null;
         String session = null;
         try {
-            resolvedHost = DnsResolver.resolve(App.context, u.host);
+            resolvedHost = DnsResolver.resolve(App.context, u.host, fallbackIp);
             s.connect(new InetSocketAddress(resolvedHost, u.port), CONNECT_TIMEOUT_MS);
             if (u.heartbeatPort > 0) hb = startHeartbeat(gen, s, u.heartbeatPort);
             s.setTcpNoDelay(true);

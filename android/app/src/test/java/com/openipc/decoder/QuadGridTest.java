@@ -1,7 +1,7 @@
 /*
  * Copyright (c) OpenIPC  https://openipc.org  Prosperity Public License 3.0.0
  *
- * QuadGridTest.java — multi-view grid size for 8 camera slots (#13)
+ * QuadGridTest.java — multi-view grid size for 16 camera slots (#13)
  *
  */
 
@@ -24,20 +24,20 @@ public class QuadGridTest {
     }
 
     @Test
-    public void eightSlots() {
-        assertEquals(8, Decoder.CAM_COUNT);
+    public void sixteenSlots() {
+        assertEquals(16, Decoder.CAM_COUNT);
     }
 
     @Test
-    public void twoByTwoWhileOnlyTheFirstFourAreUsed() {
-        assertEquals(2, Decoder.quadGridSize(hosts(), DEF));
-        assertEquals(2, Decoder.quadGridSize(hosts("rtsp://a", "rtsp://b", "rtsp://c", "rtsp://d"), DEF));
+    public void alwaysUsesFourByFourGrid() {
+        assertEquals(4, Decoder.quadGridSize(hosts(), DEF));
+        assertEquals(4, Decoder.quadGridSize(hosts("rtsp://a", "rtsp://b", "rtsp://c", "rtsp://d"), DEF));
     }
 
     @Test
-    public void threeByThreeOnceAnUpperSlotIsUsed() {
-        assertEquals(3, Decoder.quadGridSize(hosts(null, null, null, null, "rtsp://e"), DEF));
-        assertEquals(3, Decoder.quadGridSize(hosts(null, null, null, null, null, null, null, "rtsp://h"), DEF));
+    public void upperSlotsStillUseFourByFourGrid() {
+        assertEquals(4, Decoder.quadGridSize(hosts(null, null, null, null, "rtsp://e"), DEF));
+        assertEquals(4, Decoder.quadGridSize(hosts(null, null, null, null, null, null, null, "rtsp://h"), DEF));
     }
 
     @Test
@@ -45,7 +45,7 @@ public class QuadGridTest {
         String[] h = hosts();
         h[5] = "";
         h[6] = null;
-        assertEquals(2, Decoder.quadGridSize(h, DEF));
+        assertEquals(4, Decoder.quadGridSize(h, DEF));
     }
 
     @Test
@@ -60,9 +60,9 @@ public class QuadGridTest {
     }
 
     @Test
-    public void theUCellIsTheNinthCell() {
+    public void theUCellIsAfterTheSixteenCameraCells() {
         assertEquals(Decoder.CAM_COUNT, Decoder.U_CELL);
-        assertEquals(9, Decoder.CELL_COUNT);
+        assertEquals(17, Decoder.CELL_COUNT);
         assertEquals("udp://@:5600", Decoder.UDP_CELL_URL);
     }
 

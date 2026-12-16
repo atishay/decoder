@@ -132,12 +132,11 @@ public class Decoder extends Activity
     private ExecutorService quadAudioExecutor;
 
     // Camera settings
-    /** Camera slots. The existing grid renders eight slots at a time across two pages. */
-    /** Eight visible cells per page; retain CAM_COUNT for the existing grid/test contract. */
-    static final int CAM_COUNT = 8;
-    static final int PAGE_SIZE = 8;
+    /** Camera slots, all visible in one 4x4 grid. */
+    static final int CAM_COUNT = 16;
+    static final int PAGE_SIZE = 16;
     static final int MAX_CAMERA_COUNT = 16;
-    /** Index of the U cell (pushed UDP RTP, #87): the ninth cell of the 3x3 grid. */
+    /** Retained off-grid U cell (pushed UDP RTP, #87). */
     static final int U_CELL = PAGE_SIZE;
     /** Multi-view cells: one page of slots and the U cell. */
     static final int CELL_COUNT = PAGE_SIZE + 1;
@@ -150,6 +149,7 @@ public class Decoder extends Activity
     /** Per slot (#226): the picture flipped left↔right. */
     private final boolean[] mMirrors = new boolean[MAX_CAMERA_COUNT];
     private final boolean[] mEnabled = new boolean[MAX_CAMERA_COUNT];
+    private final String[] mFallbackIps = new String[MAX_CAMERA_COUNT];
     private final String[] mTelnetHost = new String[MAX_CAMERA_COUNT];
     private final int[] mTelnetPort = new int[MAX_CAMERA_COUNT];
     private final String[] mTelnetUsername = new String[MAX_CAMERA_COUNT];
@@ -680,7 +680,7 @@ public class Decoder extends Activity
 
     /** The single view's client for the active slot, with the slot's turn (#201). */
     private void configureClient() {
-        rtspClient.configure(mHost, mUserAgent, mTransports[mActive]);
+        rtspClient.configure(mHost, mUserAgent, mTransports[mActive], mFallbackIps[mActive]);
         rtspClient.setSlotTurn(mRotates[mActive]);
         rtspClient.setSlotMirror(mMirrors[mActive]);
     }
@@ -721,9 +721,9 @@ public class Decoder extends Activity
         quadEnabled = pref.getBoolean("quad_enabled", false);
         showStats = pref.getBoolean("show_stats", false);
         slides = pref.getBoolean("slides", false);
-        gridPage = pref.getInt("grid_page", 0) == 1 ? 1 : 0;
-        gridAutoRotateSeconds = Math.max(0, Math.min(3600, pref.getInt("grid_auto_rotate_seconds", 0)));
-        gridAutoRotate = gridAutoRotateSeconds > 0;
+        gridPage = 0;
+        gridAutoRotateSeconds = 0;
+        gridAutoRotate = false;
         if (menuManager != null) menuManager.setSlidesShown(slides);
         if (menuManager != null) menuManager.setStatsShown(showStats);
         SharedPreferences.Editor migrate = null;
@@ -737,6 +737,7 @@ public class Decoder extends Activity
             mRotates[i] = pref.getInt("rotate_" + i, -1);
             mMirrors[i] = pref.getBoolean("mirror_" + i, false);
             mEnabled[i] = pref.getBoolean("enabled_" + i, true);
+            mFallbackIps[i] = pref.getString("fallback_ip_" + i, "");
             mTelnetHost[i] = pref.getString("telnet_host_" + i, "");
             mTelnetPort[i] = pref.getInt("telnet_port_" + i, 23);
             mTelnetUsername[i] = credentials.open(pref.getString("telnet_username_" + i, ""));
@@ -744,7 +745,7 @@ public class Decoder extends Activity
             mTelnetCommand[i] = pref.getString("telnet_reboot_command_" + i, "reboot");
             mRebootIfStalled[i] = pref.getBoolean("reboot_if_stalled_" + i, false);
             mStallSeconds[i] = pref.getInt("stall_seconds_" + i, 60);
-            mCooldownSeconds[i] = pref.getInt("cooldown_seconds_" + i, 600);
+            mCooldownSeconds[i] = pref.getInt("cooldown_seconds_" + i, 1800);
             mStalledSinceMs[i] = -1; mTelnetLastAttemptMs[i] = -1;
             // Plain URLs from older versions are re-saved encrypted right away
             if (credentials.needsMigration(stored)) {
@@ -808,6 +809,7 @@ public class Decoder extends Activity
             c.put("url", DebugServer.redact(mHosts[i]));
             c.put("transport", mTransports[i].name());
             c.put("enabled", mEnabled[i]);
+            c.put("fallback_ip", mFallbackIps[i] == null ? "" : mFallbackIps[i]);
             c.put("telnet_host", mTelnetHost[i] == null || mTelnetHost[i].isEmpty()
                     ? Uri.parse(mHosts[i]).getHost() : mTelnetHost[i]);
             c.put("telnet_port", mTelnetPort[i]);
@@ -827,9 +829,8 @@ public class Decoder extends Activity
     /** Validates and applies only the configuration fields owned by the HTTP API. */
     String applyConfig(Map<String, Object> root) {
         Object dns = root.get("dns_server");
-        if (dns != null && (!(dns instanceof String) || ((String) dns).length() > 253
-                || (!((String) dns).trim().isEmpty() && !DnsResolver.literal(((String) dns).trim()))))
-            return "dns_server must be an IPv4 or IPv6 address, or empty";
+        if (dns != null && (!(dns instanceof String) || ((String) dns).length() > 1024
+                || !validDnsServers((String) dns))) return "dns_server must be a comma-separated list of IPv4 or IPv6 addresses";
         Object value = root.get("cameras");
         if (!(value instanceof List) || ((List<?>) value).size() > MAX_CAMERA_COUNT) return "cameras must be an array of at most " + MAX_CAMERA_COUNT;
         int configuredCameras = ((List<?>) value).size();
@@ -842,8 +843,8 @@ public class Decoder extends Activity
             int rotate = numberField(grid.get("auto_rotate_seconds"), gridAutoRotateSeconds);
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
-            gridPage = page - 1; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
-            e.putInt("grid_page", gridPage).putInt("grid_auto_rotate_seconds", rotate);
+            gridPage = 0; gridAutoRotateSeconds = 0; gridAutoRotate = false;
+            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", 0);
         }
         int i = 0;
         for (Object item : (List<?>) value) {
@@ -854,29 +855,32 @@ public class Decoder extends Activity
             Transport.Mode mode = tr == null ? Transport.Mode.TCP : Transport.Mode.parse(String.valueOf(tr));
             mHosts[i] = sanitizeUrl((String) url); mUnreadable[i] = null; mTransports[i] = mode;
             Object enabled = c.get("enabled");
-            if (enabled != null && !(enabled instanceof Boolean)) return "camera enabled must be boolean";
-            mEnabled[i] = enabled == null || (Boolean) enabled;
+            if (enabled != null && booleanField(enabled, null) == null) return "camera enabled must be boolean";
+            mEnabled[i] = enabled == null || Boolean.TRUE.equals(booleanField(enabled, false));
+            Object fallbackIp = c.get("fallback_ip");
+            if (fallbackIp != null && (!(fallbackIp instanceof String) || !DnsResolver.literal(((String) fallbackIp).trim()))) return "fallback_ip must be an IP address";
+            mFallbackIps[i] = fallbackIp == null ? "" : ((String) fallbackIp).trim();
             Object telnetHost = c.get("telnet_host"), telnetPortValue = c.get("telnet_port");
             Object username = c.get("telnet_username"), password = c.get("telnet_password");
             Object reboot = c.get("reboot_if_stalled"), stall = c.get("stall_seconds");
             Object cooldown = c.get("cooldown_seconds"), command = c.get("telnet_reboot_command");
             if (telnetHost != null && (!(telnetHost instanceof String) || ((String) telnetHost).length() > 253 || ((String) telnetHost).matches(".*[\\r\\n\\s].*"))) return "telnet_host is invalid";
-            int telnetPort = numberField(telnetPortValue, 23), stallSeconds = numberField(stall, 60), cooldownSeconds = numberField(cooldown, 600);
+            int telnetPort = numberField(telnetPortValue, 23), stallSeconds = numberField(stall, 60), cooldownSeconds = numberField(cooldown, 1800);
             if (telnetPort < 1 || telnetPort > 65535) return "telnet_port must be 1..65535";
             if (stallSeconds < 1 || stallSeconds > 86400) return "stall_seconds must be 1..86400";
             if (cooldownSeconds < 0 || cooldownSeconds > 86400) return "cooldown_seconds must be 0..86400";
-            if (reboot != null && !(reboot instanceof Boolean)) return "reboot_if_stalled must be boolean";
+            if (reboot != null && booleanField(reboot, null) == null) return "reboot_if_stalled must be boolean";
             if (username != null && (!(username instanceof String) || ((String) username).length() > 128)) return "telnet_username is invalid";
             if (password != null && (!(password instanceof String) || ((String) password).length() > 256)) return "telnet_password is invalid";
             if (command != null && (!(command instanceof String) || ((String) command).length() > 128 || ((String) command).matches(".*[\\r\\n].*"))) return "telnet_reboot_command is invalid";
             mTelnetHost[i] = telnetHost == null ? cameraHost(mHosts[i]) : ((String) telnetHost).trim();
             mTelnetPort[i] = telnetPort; mTelnetUsername[i] = username == null ? mTelnetUsername[i] : (String) username;
             mTelnetPassword[i] = password == null ? mTelnetPassword[i] : (String) password;
-            mRebootIfStalled[i] = reboot instanceof Boolean && (Boolean) reboot;
+            mRebootIfStalled[i] = Boolean.TRUE.equals(booleanField(reboot, false));
             mStallSeconds[i] = stallSeconds; mCooldownSeconds[i] = cooldownSeconds;
             mTelnetCommand[i] = command == null ? "reboot" : ((String) command).trim();
             e.putString("camera_name_" + i, ((String) name).trim());
-            e.putString("host_" + i, credentials.seal(mHosts[i])).putString("transport_" + i, mode.name()).putBoolean("enabled_" + i, mEnabled[i]);
+            e.putString("host_" + i, credentials.seal(mHosts[i])).putString("transport_" + i, mode.name()).putBoolean("enabled_" + i, mEnabled[i]).putString("fallback_ip_" + i, mFallbackIps[i]);
             e.putString("telnet_host_" + i, mTelnetHost[i]).putInt("telnet_port_" + i, mTelnetPort[i])
                     .putString("telnet_username_" + i, credentials.seal(mTelnetUsername[i] == null ? "" : mTelnetUsername[i]))
                     .putString("telnet_password_" + i, credentials.seal(mTelnetPassword[i] == null ? "" : mTelnetPassword[i]))
@@ -884,7 +888,7 @@ public class Decoder extends Activity
                     .putBoolean("reboot_if_stalled_" + i, mRebootIfStalled[i])
                     .putInt("stall_seconds_" + i, mStallSeconds[i]).putInt("cooldown_seconds_" + i, mCooldownSeconds[i]); i++;
         }
-        while (i < MAX_CAMERA_COUNT) { mHosts[i] = DEFAULT_URL; mUnreadable[i] = null; mTransports[i] = Transport.Mode.TCP; mEnabled[i] = true; e.remove("host_" + i).remove("transport_" + i).remove("camera_name_" + i).remove("enabled_" + i).remove("telnet_host_" + i).remove("telnet_port_" + i).remove("telnet_username_" + i).remove("telnet_password_" + i).remove("telnet_reboot_command_" + i).remove("reboot_if_stalled_" + i).remove("stall_seconds_" + i).remove("cooldown_seconds_" + i); i++; }
+        while (i < MAX_CAMERA_COUNT) { mHosts[i] = DEFAULT_URL; mUnreadable[i] = null; mTransports[i] = Transport.Mode.TCP; mEnabled[i] = false; e.remove("host_" + i).remove("transport_" + i).remove("camera_name_" + i).remove("enabled_" + i).remove("telnet_host_" + i).remove("telnet_port_" + i).remove("telnet_username_" + i).remove("telnet_password_" + i).remove("telnet_reboot_command_" + i).remove("reboot_if_stalled_" + i).remove("stall_seconds_" + i).remove("cooldown_seconds_" + i); i++; }
         e.putBoolean("quad_enabled", configuredCameras > 1);
         e.apply();
         saveSettings();
@@ -906,6 +910,22 @@ public class Decoder extends Activity
         if (value == null) return fallback;
         try { return Integer.parseInt(String.valueOf(value)); }
         catch (NumberFormatException e) { return Integer.MIN_VALUE; }
+    }
+
+    private static Boolean booleanField(Object value, Boolean fallback) {
+        if (value == null) return fallback;
+        if (value instanceof Boolean) return (Boolean) value;
+        String s = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(s)) return true;
+        if ("false".equalsIgnoreCase(s)) return false;
+        return null;
+    }
+
+    private static boolean validDnsServers(String value) {
+        String s = value == null ? "" : value.trim();
+        if (s.isEmpty()) return true;
+        for (String part : s.split(",")) if (!DnsResolver.literal(part.trim())) return false;
+        return true;
     }
 
     private static String cameraHost(String url) {
@@ -1152,11 +1172,7 @@ public class Decoder extends Activity
 
     /** Grid side for multi-view: 2 while only slots 1-4 are used, else 3 (#13). */
     static int quadGridSize(String[] hosts, String defaultUrl) {
-        for (int i = 4; i < hosts.length; i++) {
-            String url = hosts[i];
-            if (url != null && !url.isEmpty() && !url.equals(defaultUrl)) return 3;
-        }
-        return 2;
+        return 4;
     }
 
     /**

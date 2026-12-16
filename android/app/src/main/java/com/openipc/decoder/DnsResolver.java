@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Optional app-local DNS resolver. Empty dns_server preserves normal Android resolution. */
 final class DnsResolver {
     private static final String PREFS = "settings", KEY = "dns_server";
-    private static final long CACHE_MS = 30_000;
+    private static final long CACHE_MS = 60_000;
     private static final int PORT = 53, TIMEOUT_MS = 1500;
     private static final Map<String, Entry> CACHE = new ConcurrentHashMap<>();
     private DnsResolver() {}
@@ -28,13 +28,21 @@ final class DnsResolver {
 
     /** Returns an IP for the active connection, or the original host on disabled/failure. */
     static String resolve(Context c, String host) {
+        return resolve(c, host, "");
+    }
+
+    static String resolve(Context c, String host, String fallback) {
         if (host == null || literal(host) || server(c).isEmpty()) return host;
         long now = System.currentTimeMillis();
         Entry old = CACHE.get(key(c, host));
         if (old != null && now - old.at < CACHE_MS) return old.ip != null ? old.ip : host;
-        String ip = query(server(c), host);
+        String ip = null;
+        for (String dns : server(c).split(",")) {
+            dns = dns.trim();
+            if (!dns.isEmpty()) { ip = query(dns, host); if (ip != null) break; }
+        }
         CACHE.put(key(c, host), new Entry(ip, now));
-        return ip != null ? ip : host;
+        return ip != null ? ip : (literal(fallback) ? fallback : host);
     }
 
     private static String key(Context c, String host) { return server(c) + "|" + host.toLowerCase(); }
