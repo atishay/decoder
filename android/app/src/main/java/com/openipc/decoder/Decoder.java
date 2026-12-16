@@ -164,6 +164,8 @@ public class Decoder extends Activity
     private int gridPage;
     private boolean gridAutoRotate;
     private int gridAutoRotateSeconds;
+    /** Gap around every grid tile, in density-independent pixels. */
+    private int gridPaddingDp;
     private int mActive;
     private volatile String mHost;
     private String mVersion;
@@ -724,6 +726,7 @@ public class Decoder extends Activity
         gridPage = 0;
         gridAutoRotateSeconds = 0;
         gridAutoRotate = false;
+        gridPaddingDp = pref.getInt("grid_padding_dp", 6);
         if (menuManager != null) menuManager.setSlidesShown(slides);
         if (menuManager != null) menuManager.setStatsShown(showStats);
         SharedPreferences.Editor migrate = null;
@@ -802,6 +805,7 @@ public class Decoder extends Activity
         Map<String, Object> grid = new LinkedHashMap<>();
         grid.put("page", gridPage + 1);
         grid.put("auto_rotate_seconds", gridAutoRotateSeconds);
+        grid.put("padding_dp", gridPaddingDp);
         root.put("grid", grid);
         List<Object> cameras = new ArrayList<>();
         for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
@@ -845,10 +849,14 @@ public class Decoder extends Activity
             Map<?, ?> grid = (Map<?, ?>) gridValue;
             int page = numberField(grid.get("page"), gridPage + 1);
             int rotate = numberField(grid.get("auto_rotate_seconds"), gridAutoRotateSeconds);
+            int padding = numberField(grid.get("padding_dp"), gridPaddingDp);
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
+            if (padding < 0 || padding > 40) return "grid.padding_dp must be 0..40";
             gridPage = 0; gridAutoRotateSeconds = 0; gridAutoRotate = false;
-            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", 0);
+            gridPaddingDp = padding;
+            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", 0)
+                    .putInt("grid_padding_dp", gridPaddingDp);
         }
         int i = 0;
         for (Object item : (List<?>) value) {
@@ -1270,8 +1278,11 @@ public class Decoder extends Activity
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
                 quadSelectFrames[idx] = frame;
-                lr.addView(cell, new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+                LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+                int pad = dp(gridPaddingDp);
+                cellParams.setMargins(pad, pad, pad, pad);
+                lr.addView(cell, cellParams);
             }
         }
     }
