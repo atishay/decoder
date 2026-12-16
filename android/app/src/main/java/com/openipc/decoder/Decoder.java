@@ -1197,7 +1197,8 @@ public class Decoder extends Activity
             lr.setOrientation(LinearLayout.HORIZONTAL);
             quadContainer.addView(lr, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-            for (int col = 0; col < size; col++) {
+            int cellsInRow = row == size - 1 ? Math.min(3, size) : size;
+            for (int col = 0; col < cellsInRow; col++) {
                 int idx = size == 1 ? U_CELL : row * size + col;
                 quadViews[idx] = new SurfaceView(this);
                 quadViews[idx].setOnClickListener(cv -> {
