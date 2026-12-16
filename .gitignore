@@ -7,3 +7,6 @@ local.properties
 key.jks
 /android/app/.cxx
 /tests/out
+# Local camera configuration; never commit credentials or fallback addresses.
+config.local.json
+config.local.*.json
