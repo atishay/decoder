@@ -1449,6 +1449,7 @@ public class Decoder extends Activity
     }
 
     private String cameraName(int slot) {
+        if (slot < 0 || slot >= MAX_CAMERA_COUNT || !mEnabled[slot]) return "";
         return getSharedPreferences("settings", MODE_PRIVATE)
                 .getString("camera_name_" + slot, "Camera " + (slot + 1));
     }
