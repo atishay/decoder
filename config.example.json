@@ -1,0 +1,23 @@
+{
+  "dns_server": "10.233.0.1",
+  "grid": {
+    "page": 1,
+    "auto_rotate_seconds": 0
+  },
+  "cameras": [
+    {"name":"Garden","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garden.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Pear","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@pear.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Apple","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@apple.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Garage Main Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.main.door.camera.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Garage Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.door.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Gallery","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@gallery.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Garage Side","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.side.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Yard","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@yard.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Treeway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@treeway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Driveway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@driveway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Deckway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@deckway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Doorway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@doorway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
+    {"name":"Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP"},
+    {"name":"Front Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@front.door.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP"}
+  ]
+}

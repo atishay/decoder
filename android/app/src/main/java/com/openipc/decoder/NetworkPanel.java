@@ -464,7 +464,10 @@ final class NetworkPanel {
                 // told it below)
                 boolean moved = WebPort.setAllowed(a, remote.isChecked());
                 if (WebPort.save(a, port.getText().toString())) moved = true;
-                if (moved) DebugServer.get().rebind();
+                if (moved) {
+                    DebugServer.get().rebind();
+                    ConfigServer.onRemoteAccessChanged();
+                }
                 WebPassword.save(a, web.getText().toString(),
                         removeWeb != null && removeWeb.isChecked() ? null : keepWebPassword);
                 // on: (re)connect with the saved values (a running tunnel restarts); off: stop

@@ -129,27 +129,35 @@ public class Decoder extends Activity
     private ExecutorService quadAudioExecutor;
 
     // Camera settings
-    /** Camera slots (#13). Multi-view shows 2x2, or 3x3 once a slot above 4 is in use. */
+    /** Camera slots. The existing grid renders eight slots at a time across two pages. */
+    /** Eight visible cells per page; retain CAM_COUNT for the existing grid/test contract. */
     static final int CAM_COUNT = 8;
+    static final int PAGE_SIZE = 8;
+    static final int MAX_CAMERA_COUNT = 16;
     /** Index of the U cell (pushed UDP RTP, #87): the ninth cell of the 3x3 grid. */
-    static final int U_CELL = CAM_COUNT;
-    /** Multi-view cells: the slots and the U cell. */
-    static final int CELL_COUNT = CAM_COUNT + 1;
+    static final int U_CELL = PAGE_SIZE;
+    /** Multi-view cells: one page of slots and the U cell. */
+    static final int CELL_COUNT = PAGE_SIZE + 1;
     private static final String DEFAULT_URL = "rtsp://root:12345@192.168.1.10:554/stream=0";
-    private final String[] mHosts = new String[CAM_COUNT];
+    private final String[] mHosts = new String[MAX_CAMERA_COUNT];
     /** RTP transport per slot (#67): TCP, UDP or Auto (UDP with fallback to TCP). */
-    private final Transport.Mode[] mTransports = new Transport.Mode[CAM_COUNT];
+    private final Transport.Mode[] mTransports = new Transport.Mode[MAX_CAMERA_COUNT];
     /** Per slot (#201): degrees counter-clockwise, -1 for Auto (from the URL). */
-    private final int[] mRotates = new int[CAM_COUNT];
+    private final int[] mRotates = new int[MAX_CAMERA_COUNT];
     /** Per slot (#226): the picture flipped left↔right. */
-    private final boolean[] mMirrors = new boolean[CAM_COUNT];
+    private final boolean[] mMirrors = new boolean[MAX_CAMERA_COUNT];
+    private final boolean[] mEnabled = new boolean[MAX_CAMERA_COUNT];
+    /** Page shown in multi-view: 0 = slots 1-8, 1 = slots 9-16. */
+    private int gridPage;
+    private boolean gridAutoRotate;
+    private int gridAutoRotateSeconds;
     private int mActive;
     private volatile String mHost;
     private String mVersion;
     // Camera URLs (with passwords) are encrypted at rest (#16)
     private CredentialStore credentials;
     // Stored values that could not be decrypted: kept as they are until the slot is edited
-    private final String[] mUnreadable = new String[CAM_COUNT];
+    private final String[] mUnreadable = new String[MAX_CAMERA_COUNT];
     String mUserAgent = "User-Agent: OpenIPC-Decoder/1.0\r\n";
     /** Short checks of the slots not on screen while the debug page is in use (#100). */
     private StreamProbes streamProbes;
@@ -394,6 +402,10 @@ public class Decoder extends Activity
 
     @Override
     public void onSwitchCamera(int slot) {
+        if (slot < 0 || slot >= CAM_COUNT || !mEnabled[slot]) {
+            Toast.makeText(this, "Camera is disabled", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (leaveUdpView()) {
             // From the UDP view back to a slot: (re)start it even if it was the active one
             mActive = slot;
@@ -424,7 +436,7 @@ public class Decoder extends Activity
             startQuad();
         } else {
             stopQuad();
-            boolean configured = mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
+            boolean configured = mEnabled[mActive] && mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
             if (configured) {
                 // A probe of this camera ends first: some take one client only (#100)
                 streamProbes.willShow(mHost);
@@ -530,6 +542,7 @@ public class Decoder extends Activity
         ensureQuadLaidOut();
         clearQuadViews();
         createQuadCells();
+        scheduleGridPageRotation();
     }
 
     /** Stops the cells of the grid, its audio and its stats; the views stay. */
@@ -695,10 +708,13 @@ public class Decoder extends Activity
         quadEnabled = pref.getBoolean("quad_enabled", false);
         showStats = pref.getBoolean("show_stats", false);
         slides = pref.getBoolean("slides", false);
+        gridPage = pref.getInt("grid_page", 0) == 1 ? 1 : 0;
+        gridAutoRotateSeconds = Math.max(0, Math.min(3600, pref.getInt("grid_auto_rotate_seconds", 0)));
+        gridAutoRotate = gridAutoRotateSeconds > 0;
         if (menuManager != null) menuManager.setSlidesShown(slides);
         if (menuManager != null) menuManager.setStatsShown(showStats);
         SharedPreferences.Editor migrate = null;
-        for (int i = 0; i < CAM_COUNT; i++) {
+        for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
             String stored = pref.getString("host_" + i, null);
             String url = credentials.open(stored);
             mHosts[i] = url != null ? url : DEFAULT_URL;
@@ -707,6 +723,7 @@ public class Decoder extends Activity
             mTransports[i] = Transport.Mode.stored(pref.getString("transport_" + i, null));
             mRotates[i] = pref.getInt("rotate_" + i, -1);
             mMirrors[i] = pref.getBoolean("mirror_" + i, false);
+            mEnabled[i] = pref.getBoolean("enabled_" + i, true);
             // Plain URLs from older versions are re-saved encrypted right away
             if (credentials.needsMigration(stored)) {
                 if (migrate == null) migrate = pref.edit();
@@ -716,7 +733,17 @@ public class Decoder extends Activity
         if (migrate != null) migrate.apply();
 
         Intent intent = getIntent();
+        // Accept both Android share intents (EXTRA_TEXT) and direct VIEW
+        // intents. TV launchers and ADB commonly use the latter for rtsp://
+        // links, so a camera URL should not require opening the settings menu.
         String link = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (link == null && intent.getData() != null) {
+            String data = intent.getDataString();
+            if (data != null && (data.startsWith("rtsp://") || data.startsWith("http://")
+                    || data.startsWith("https://") || data.startsWith("udp://"))) {
+                link = data;
+            }
+        }
         // A report shared back to the app (#207) is no camera link (Qodo on #208)
         if (link != null && link.startsWith(DebugServer.REPORT_TITLE)) {
             Log.i(TAG, "Shared text is a report, not a link: ignored");
@@ -743,7 +770,90 @@ public class Decoder extends Activity
         applyActiveCamera();
     }
 
+    /** Configuration view used by the optional LAN server; called on the UI thread. */
+    Map<String, Object> configSnapshot() {
+        Map<String, Object> root = new LinkedHashMap<>();
+        SharedPreferences pref = getSharedPreferences("settings", MODE_PRIVATE);
+        root.put("dns_server", pref.getString("dns_server", ""));
+        Map<String, Object> grid = new LinkedHashMap<>();
+        grid.put("page", gridPage + 1);
+        grid.put("auto_rotate_seconds", gridAutoRotateSeconds);
+        root.put("grid", grid);
+        List<Object> cameras = new ArrayList<>();
+        for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
+            Map<String, Object> c = new LinkedHashMap<>();
+            c.put("name", pref.getString("camera_name_" + i, "Camera " + (i + 1)));
+            c.put("url", DebugServer.redact(mHosts[i]));
+            c.put("transport", mTransports[i].name());
+            c.put("enabled", mEnabled[i]);
+            cameras.add(c);
+        }
+        root.put("cameras", cameras); root.put("credentials_redacted", true);
+        return root;
+    }
+
+    /** Validates and applies only the configuration fields owned by the HTTP API. */
+    String applyConfig(Map<String, Object> root) {
+        Object dns = root.get("dns_server");
+        if (dns != null && (!(dns instanceof String) || ((String) dns).length() > 253
+                || (!((String) dns).trim().isEmpty() && !DnsResolver.literal(((String) dns).trim()))))
+            return "dns_server must be an IPv4 or IPv6 address, or empty";
+        Object value = root.get("cameras");
+        if (!(value instanceof List) || ((List<?>) value).size() > MAX_CAMERA_COUNT) return "cameras must be an array of at most " + MAX_CAMERA_COUNT;
+        int configuredCameras = ((List<?>) value).size();
+        SharedPreferences.Editor e = getSharedPreferences("settings", MODE_PRIVATE).edit();
+        if (dns instanceof String) e.putString("dns_server", ((String) dns).trim());
+        Object gridValue = root.get("grid");
+        if (gridValue instanceof Map) {
+            Map<?, ?> grid = (Map<?, ?>) gridValue;
+            int page = numberField(grid.get("page"), gridPage + 1);
+            int rotate = numberField(grid.get("auto_rotate_seconds"), gridAutoRotateSeconds);
+            if (page < 1 || page > 2) return "grid.page must be 1 or 2";
+            if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
+            gridPage = page - 1; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
+            e.putInt("grid_page", gridPage).putInt("grid_auto_rotate_seconds", rotate);
+        }
+        int i = 0;
+        for (Object item : (List<?>) value) {
+            if (!(item instanceof Map)) return "each camera must be an object";
+            Map<?, ?> c = (Map<?, ?>) item; Object name = c.get("name"), url = c.get("url"), tr = c.get("transport");
+            if (!(name instanceof String) || ((String) name).trim().isEmpty() || ((String) name).length() > 64) return "camera name is invalid";
+            if (!(url instanceof String) || ((String) url).length() > 2048 || !validCameraUrl((String) url)) return "camera url is invalid or redacted";
+            Transport.Mode mode = tr == null ? Transport.Mode.TCP : Transport.Mode.parse(String.valueOf(tr));
+            mHosts[i] = sanitizeUrl((String) url); mUnreadable[i] = null; mTransports[i] = mode;
+            Object enabled = c.get("enabled");
+            if (enabled != null && !(enabled instanceof Boolean)) return "camera enabled must be boolean";
+            mEnabled[i] = enabled == null || (Boolean) enabled;
+            e.putString("camera_name_" + i, ((String) name).trim());
+            e.putString("host_" + i, credentials.seal(mHosts[i])).putString("transport_" + i, mode.name()).putBoolean("enabled_" + i, mEnabled[i]); i++;
+        }
+        while (i < MAX_CAMERA_COUNT) { mHosts[i] = DEFAULT_URL; mUnreadable[i] = null; mTransports[i] = Transport.Mode.TCP; mEnabled[i] = true; e.remove("host_" + i).remove("transport_" + i).remove("camera_name_" + i).remove("enabled_" + i); i++; }
+        e.putBoolean("quad_enabled", configuredCameras > 1);
+        e.apply();
+        saveSettings();
+        if (configuredCameras > 1) {
+            startQuad();
+        } else {
+            if (quadEnabled) stopQuad();
+            applyActiveCamera();
+        }
+        return null;
+    }
+
+    private static boolean validCameraUrl(String url) {
+        String s = url.trim().toLowerCase(Locale.ROOT);
+        return !s.contains("***") && (s.startsWith("rtsp://") || s.startsWith("http://") || s.startsWith("https://") || s.startsWith("udp://") || s.startsWith("jieli://") || s.startsWith("flowufo://"));
+    }
+
+    private static int numberField(Object value, int fallback) {
+        if (value == null) return fallback;
+        try { return Integer.parseInt(String.valueOf(value)); }
+        catch (NumberFormatException e) { return Integer.MIN_VALUE; }
+    }
+
     static int clampSlot(int slot) {
+        // The existing remote/menu active-camera semantics remain the original eight slots;
+        // slots 9-16 are selected through the second grid page/configuration service.
         return slot >= 0 && slot < CAM_COUNT ? slot : 0;
     }
 
@@ -754,7 +864,7 @@ public class Decoder extends Activity
     private void applyActiveCamera() {
         mHost = mHosts[mActive];
         resetZoom();
-        if (mHost == null || mHost.isEmpty() || mHost.equals(DEFAULT_URL)) {
+        if (!mEnabled[mActive] || mHost == null || mHost.isEmpty() || mHost.equals(DEFAULT_URL)) {
             updateStatus("unconfigured");
         } else {
             updateStatus("connecting");
@@ -765,7 +875,7 @@ public class Decoder extends Activity
         SharedPreferences pref = getSharedPreferences("settings", MODE_PRIVATE);
         SharedPreferences.Editor edit = pref.edit();
         edit.putInt("active", mActive);
-        for (int i = 0; i < CAM_COUNT; i++) {
+        for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
             edit.putString("host_" + i,
                     credentials.sealForSlot(mHosts[i], mUnreadable[i], DEFAULT_URL));
             edit.putString("transport_" + i, mTransports[i].name());
@@ -785,7 +895,7 @@ public class Decoder extends Activity
         closeDecoder();
         nalQueue.clear();
 
-        boolean configured = mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
+        boolean configured = mEnabled[mActive] && mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
         if (!configured) {
             clearVideo();
             return;
@@ -928,6 +1038,27 @@ public class Decoder extends Activity
         resetDecoderStuck();
         mSurface.setVisibility(View.VISIBLE);
     }
+
+    /** Switches the eight-slot page without changing single-view/direct VIEW behavior. */
+    private void switchGridPage(int page) {
+        if (!quadEnabled || udpViewShown) return;
+        gridPage = page <= 0 ? 0 : 1;
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("grid_page", gridPage).apply();
+        if (quadCells != null) for (QuadCell cell : quadCells) if (cell != null) cell.stop();
+        quadContainer.removeCallbacks(gridPageTick);
+        buildQuadGrid(quadGridSize(mHosts, DEFAULT_URL));
+        clearQuadViews(); createQuadCells();
+        scheduleGridPageRotation();
+        Toast.makeText(this, "Camera page " + (gridPage + 1), Toast.LENGTH_SHORT).show();
+    }
+
+    private void scheduleGridPageRotation() {
+        quadContainer.removeCallbacks(gridPageTick);
+        if (quadEnabled && gridAutoRotate && gridAutoRotateSeconds > 0)
+            quadContainer.postDelayed(gridPageTick, gridAutoRotateSeconds * 1000L);
+    }
+
+    private final Runnable gridPageTick = () -> switchGridPage(1 - gridPage);
 
     /**
      * Seen on an Android 10 TV box: after the window briefly lost visibility (a task brought
@@ -1090,13 +1221,15 @@ public class Decoder extends Activity
         quadCells = new QuadCell[CELL_COUNT];
         for (int i = 0; i < CELL_COUNT; i++) {
             if (quadViews[i] == null) continue;
-            String url = i == U_CELL ? UDP_CELL_URL : mHosts[i];
+            int slot = gridPage * PAGE_SIZE + i;
+            String url = i == U_CELL ? UDP_CELL_URL : mHosts[slot];
+            if (i != U_CELL && !mEnabled[slot]) continue;
             if (url == null || url.isEmpty() || url.equals(DEFAULT_URL)) continue;
-            Transport.Mode mode = i == U_CELL ? Transport.Mode.UDP : mTransports[i];
+            Transport.Mode mode = i == U_CELL ? Transport.Mode.UDP : mTransports[slot];
             quadCells[i] = new QuadCell(i, url, mode, quadViews[i], framePool, mUserAgent,
                     index -> runOnUiThread(() -> removeQuadOverlay(index)));
-            quadCells[i].setSlotTurn(i < CAM_COUNT ? mRotates[i] : -1);
-            quadCells[i].setSlotMirror(i < CAM_COUNT && mMirrors[i]);
+            quadCells[i].setSlotTurn(i != U_CELL ? mRotates[slot] : -1);
+            quadCells[i].setSlotMirror(i != U_CELL && mMirrors[slot]);
             quadCells[i].start();
         }
         quadAudio = getSharedPreferences("settings", MODE_PRIVATE).getInt("quad_audio", -1);
@@ -1586,7 +1719,7 @@ public class Decoder extends Activity
     /** One multi-view cell of a snapshot; slot 0 is the U cell. UI thread only. */
     private Snapshots.Cell snapshotCell(int i) {
         Snapshots.Cell c = new Snapshots.Cell();
-        c.slot = i == U_CELL ? 0 : i + 1;
+        c.slot = i == U_CELL ? 0 : gridPage * PAGE_SIZE + i + 1;
         QuadCell[] quad = quadCells;
         QuadCell cell = quad != null && i < quad.length ? quad[i] : null;
         TextView stats = quadStats[i];
@@ -1741,7 +1874,8 @@ public class Decoder extends Activity
                 if (quadViews[i] == null) continue;
                 Map<String, Object> c = new LinkedHashMap<>();
                 boolean u = i == U_CELL;
-                c.put("slot", u ? "U" : i + 1);
+                int slot = gridPage * PAGE_SIZE + i;
+                c.put("slot", u ? "U" : slot + 1);
                 QuadCell cell = cells[i];
                 if (cell == null) {
                     c.put("video", false);
@@ -1750,11 +1884,11 @@ public class Decoder extends Activity
                     c.put("video", cell.showsVideo(SNAPSHOT_LIVE_MS));
                     TextView v = quadStats[i];
                     c.put("text", v != null ? v.getText().toString() : null);
-                    c.put("url", u ? UDP_CELL_URL : DebugServer.redact(mHosts[i]));
+                    c.put("url", u ? UDP_CELL_URL : DebugServer.redact(mHosts[slot]));
                     // In use (with the mode after a fallback) and the slot's setting (#112)
                     c.put("transport", cell.transportLabel());
-                    c.put("transport_mode", u ? "UDP" : mTransports[i] != null
-                            ? mTransports[i].name() : null);
+                    c.put("transport_mode", u ? "UDP" : mTransports[slot] != null
+                            ? mTransports[slot].name() : null);
                     c.put("out_fps", cell.outFps());
                     c.put("in_fps", cell.inFps());
                     c.put("lost_fps", cell.lostFps());
@@ -1800,9 +1934,9 @@ public class Decoder extends Activity
 
     /** Single and U view: the debug page is in use, the other slots get short checks. */
     private void updateProbes() {
-        String[] urls = new String[CAM_COUNT];
-        for (int i = 0; i < CAM_COUNT; i++) {
-            urls[i] = mHosts[i] != null && !mHosts[i].isEmpty() && !mHosts[i].equals(DEFAULT_URL)
+        String[] urls = new String[MAX_CAMERA_COUNT];
+        for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
+            urls[i] = mEnabled[i] && mHosts[i] != null && !mHosts[i].isEmpty() && !mHosts[i].equals(DEFAULT_URL)
                     ? mHosts[i] : null;
         }
         boolean push = pushReceived();
@@ -2747,6 +2881,8 @@ public class Decoder extends Activity
         mSurface.removeCallbacks(singleUdpCheck);
         mSurface.postDelayed(singleUdpCheck, 1000);
         loadSettings();
+        // Separate, LAN-only configuration service; it never touches the RTSP pipeline.
+        ConfigServer.start(this);
         videoDecoder.setEnabled(true);
         audioManager.setEnabled(true);
         if (quadEnabled) {
@@ -2763,6 +2899,7 @@ public class Decoder extends Activity
             ensureQuadLaidOut();
             clearQuadViews();
             createQuadCells();
+            scheduleGridPageRotation();
             getSharedPreferences("settings", MODE_PRIVATE).edit()
                     .putBoolean("quad_enabled", true).apply();
         } else {
@@ -2770,7 +2907,7 @@ public class Decoder extends Activity
             quadContainer.setVisibility(View.GONE);
             resetDecoderStuck();
             mSurface.setVisibility(View.VISIBLE);
-            boolean configured = mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
+            boolean configured = mEnabled[mActive] && mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
             if (configured) {
                 // A probe of this camera ends first: some take one client only (#100)
                 streamProbes.willShow(mHost);
@@ -2786,6 +2923,14 @@ public class Decoder extends Activity
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         Log.d(TAG, "Key pressed: " + keyCode);
         switch (keyCode) {
+            case KeyEvent.KEYCODE_PAGE_UP:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+                if (quadEnabled && !menuManager.isPopupShowing()) { switchGridPage(0); return true; }
+                return super.onKeyDown(keyCode, event);
+            case KeyEvent.KEYCODE_PAGE_DOWN:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (quadEnabled && !menuManager.isPopupShowing()) { switchGridPage(1); return true; }
+                return super.onKeyDown(keyCode, event);
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 // A held OK toggles once: a long OK on Debug closes the menu while the key is

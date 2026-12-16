@@ -84,6 +84,8 @@ class RtspSession {
     private final Callback callback;
 
     private volatile String url;
+    /** IP selected by the optional app-local DNS resolver for the current connection. */
+    private volatile String resolvedHost;
     private volatile String userAgent = "";
     private volatile boolean withAudio;
     private volatile Transport.Mode mode = Transport.Mode.TCP;
@@ -299,6 +301,19 @@ class RtspSession {
 
     private void watchdogLoop(int gen) {
         while (gen == generation) {
+            if (active && !DnsResolver.server(App.context).isEmpty()) {
+                Url current = null;
+                try { if (url != null && url.toLowerCase(Locale.ROOT).startsWith("rtsp://")) current = Url.parse(url); }
+                catch (IOException ignored) {}
+                if (current != null && !DnsResolver.literal(current.host)) {
+                    String fresh = DnsResolver.resolve(App.context, current.host);
+                    if (resolvedHost != null && !resolvedHost.equals(fresh)) {
+                        Log.i(TAG, tag + ": DNS result changed, reconnecting");
+                        active = false;
+                        synchronized (lock) { if (gen == generation) closeSocketLocked(); }
+                    }
+                }
+            }
             Keepalive k = keepalive;
             long nowMs = System.nanoTime() / 1_000_000;
             if (active && k != null && nowMs - k.lastSentMs >= k.intervalMs) {
@@ -368,7 +383,8 @@ class RtspSession {
         UdpHeartbeat hb = null;
         String session = null;
         try {
-            s.connect(new InetSocketAddress(u.host, u.port), CONNECT_TIMEOUT_MS);
+            resolvedHost = DnsResolver.resolve(App.context, u.host);
+            s.connect(new InetSocketAddress(resolvedHost, u.port), CONNECT_TIMEOUT_MS);
             if (u.heartbeatPort > 0) hb = startHeartbeat(gen, s, u.heartbeatPort);
             s.setTcpNoDelay(true);
             s.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
