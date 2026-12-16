@@ -3009,15 +3009,8 @@ public class Decoder extends Activity
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                // A short Up or Down pans; a held one zoomed already
-                if (isSingleView() && !menuManager.isPopupShowing()) {
-                    // Only a press that reached this view, neither cancelled nor held (Qodo on
-                    // #264)
-                    if (arrowDown && !arrowRepeated && !event.isCanceled()) panBy(keyCode);
-                    arrowDown = false;
-                    arrowRepeated = false;
-                    return true;
-                }
+                // Arrow presses select the next configured camera; they never zoom the view.
+                if (isSingleView() && !menuManager.isPopupShowing()) return true;
                 return super.onKeyUp(keyCode, event);
             default:
                 return super.onKeyUp(keyCode, event);
@@ -3036,18 +3029,8 @@ public class Decoder extends Activity
      */
     private boolean onArrowDown(int keyCode, KeyEvent event) {
         if (isSingleView()) {
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (event.getRepeatCount() == 0) {
-                    arrowDown = true;
-                    arrowRepeated = false;
-                } else {
-                    arrowRepeated = true;
-                    zoomBy(keyCode == KeyEvent.KEYCODE_DPAD_UP ? RemoteKeys.ZOOM_HOLD_STEP
-                            : 1f / RemoteKeys.ZOOM_HOLD_STEP);
-                }
-            } else {
-                panBy(keyCode);
-            }
+            if (event.getRepeatCount() == 0) navigateCamera(keyCode == KeyEvent.KEYCODE_DPAD_LEFT
+                    || keyCode == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
             return true;
         }
         if (quadEnabled && !udpViewShown && quadContainer.getChildCount() > 1) {
@@ -3061,6 +3044,29 @@ public class Decoder extends Activity
             return true;
         }
         return false;
+    }
+
+    private void navigateCamera(int delta) {
+        int next = mActive;
+        for (int n = 0; n < CAM_COUNT; n++) {
+            next = (next + delta + CAM_COUNT) % CAM_COUNT;
+            if (mEnabled[next] && mHosts[next] != null && !mHosts[next].isEmpty()
+                    && !mHosts[next].equals(DEFAULT_URL)) {
+                mActive = next;
+                saveSettings();
+                return;
+            }
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (menuManager.isPopupShowing()) { menuManager.dismissPopup(); return; }
+        if (udpViewShown) { leaveUdpView(); startStreams(); return; }
+        if (!quadEnabled) { startQuad(); return; }
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putBoolean("watchdog_suppressed", true).apply();
+        super.onBackPressed();
     }
 
     /** A held OK or Menu with the menu closed: the long press of a touch screen (#263). */

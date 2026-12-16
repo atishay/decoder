@@ -68,6 +68,8 @@ public class BootReceiver extends BroadcastReceiver {
             return;
         }
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .putBoolean("watchdog_suppressed", false).apply();
         if (!enabled(context)) return;
         // A firmware autorun opened it already: another start would pause and resume it,
         // which restarts every stream
