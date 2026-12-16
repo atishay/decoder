@@ -114,6 +114,8 @@ public class Decoder extends Activity
     private QuadCell[] quadCells;
     private LinearLayout quadContainer;
     private final SurfaceView[] quadViews = new SurfaceView[CELL_COUNT];
+    /** A camera has rendered at least one frame; preserve that frame during short reconnects. */
+    private final boolean[] quadHadFrame = new boolean[CELL_COUNT];
     // Quad audio (#12): the cell whose sound plays, -1 for none
     private int quadAudio = -1;
     private final TextView[] quadAudioBadges = new TextView[CELL_COUNT];
@@ -1195,6 +1197,7 @@ public class Decoder extends Activity
     private void buildQuadGrid(int size) {
         quadContainer.removeAllViews();
         Arrays.fill(quadViews, null);
+        Arrays.fill(quadHadFrame, false);
         Arrays.fill(quadAudioBadges, null);
         Arrays.fill(quadNames, null);
         Arrays.fill(quadStats, null);
@@ -1445,6 +1448,22 @@ public class Decoder extends Activity
     private void showQuadOverlay(int i) {
         SurfaceView t = quadViews[i];
         if (t == null) return;
+        if (i != U_CELL && quadHadFrame[i]) {
+            // Do not flash black for a transient loss. Keep the last frame visible, then dim it
+            // and identify the camera as offline only if the loss persists beyond five seconds.
+            quadContainer.postDelayed(() -> {
+                if (i >= quadViews.length || !quadHadFrame[i] || quadViews[i] == null) return;
+                showQuadOverlayNow(i);
+                if (quadStats[i] != null) quadStats[i].setText("OFFLINE");
+            }, 5000);
+            return;
+        }
+        showQuadOverlayNow(i);
+    }
+
+    private void showQuadOverlayNow(int i) {
+        SurfaceView t = quadViews[i];
+        if (t == null) return;
         FrameLayout cell = (FrameLayout) t.getParent();
         View overlay = cell.findViewWithTag("quad_overlay_" + i);
         if (overlay == null) {
@@ -1455,7 +1474,7 @@ public class Decoder extends Activity
             overlay.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
-            overlay.setBackgroundColor(Color.BLACK);
+            overlay.setBackgroundColor(i == U_CELL ? Color.BLACK : 0xCC000000);
             cell.addView(overlay);
         } else if (i == U_CELL) {
             ((TextView) overlay).setText(udpHintText(NetInfo.udpAddresses(), UDP_RTP_PORT));
@@ -1751,6 +1770,7 @@ public class Decoder extends Activity
 
     private void removeQuadOverlay(int index) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
+        if (index != U_CELL) quadHadFrame[index] = true;
         SurfaceView t = quadViews[index];
         View overlay = ((View) t.getParent()).findViewWithTag("quad_overlay_" + index);
         if (overlay != null) {
