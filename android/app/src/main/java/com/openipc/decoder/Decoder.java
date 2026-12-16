@@ -1333,7 +1333,8 @@ public class Decoder extends Activity
             if (url == null || url.isEmpty() || url.equals(DEFAULT_URL)) continue;
             Transport.Mode mode = i == U_CELL ? Transport.Mode.UDP : mTransports[slot];
             quadCells[i] = new QuadCell(i, url, mode, quadViews[i], framePool, mUserAgent,
-                    index -> runOnUiThread(() -> removeQuadOverlay(index)));
+                    index -> runOnUiThread(() -> removeQuadOverlay(index)),
+                    i == U_CELL ? "" : mFallbackIps[slot]);
             quadCells[i].setSlotTurn(i != U_CELL ? mRotates[slot] : -1);
             quadCells[i].setSlotMirror(i != U_CELL && mMirrors[slot]);
             quadCells[i].start();

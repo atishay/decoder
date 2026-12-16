@@ -24,6 +24,7 @@ class QuadCell implements RtspSession.Callback {
 
     private final int index;
     private final String host;
+    private final String fallbackIp;
     private final Transport.Mode transport;
     private final SurfaceView view;
     private final String tag;
@@ -118,8 +119,14 @@ class QuadCell implements RtspSession.Callback {
 
     QuadCell(int index, String host, Transport.Mode transport, SurfaceView view, FramePool pool,
              String userAgent, Listener listener) {
+        this(index, host, transport, view, pool, userAgent, listener, "");
+    }
+
+    QuadCell(int index, String host, Transport.Mode transport, SurfaceView view, FramePool pool,
+             String userAgent, Listener listener, String fallbackIp) {
         this.index = index;
         this.host = host;
+        this.fallbackIp = fallbackIp == null ? "" : fallbackIp;
         this.transport = transport;
         this.view = view;
         this.tag = "Quad-" + index;
@@ -244,7 +251,7 @@ class QuadCell implements RtspSession.Callback {
 
         Log.i(TAG, tag + ": surface ready, starting session");
         // Audio is set up too, so switching the audible cell needs no reconnect (#12)
-        session.configure(host, userAgent, true, transport);
+        session.configure(host, userAgent, true, transport, fallbackIp);
         session.start();
     }
 
