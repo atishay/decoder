@@ -35,7 +35,8 @@ public final class WatchdogService extends Service {
 
     private final Runnable check = new Runnable() {
         @Override public void run() {
-            if (!BootReceiver.enabled(WatchdogService.this)) { stopSelf(); return; }
+            if (!BootReceiver.enabled(WatchdogService.this)
+                    && !BootReceiver.forceForeground(WatchdogService.this)) { stopSelf(); return; }
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("watchdog_suppressed", false)
                     && (!mainProcessAlive() || (BootReceiver.forceForeground(WatchdogService.this) && !Decoder.sShown))) {
                 if (++missingChecks >= 2) {
