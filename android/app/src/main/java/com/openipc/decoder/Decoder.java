@@ -895,6 +895,7 @@ public class Decoder extends Activity
         while (i < MAX_CAMERA_COUNT) { mHosts[i] = DEFAULT_URL; mUnreadable[i] = null; mTransports[i] = Transport.Mode.TCP; mEnabled[i] = false; e.remove("host_" + i).remove("transport_" + i).remove("camera_name_" + i).remove("enabled_" + i).remove("telnet_host_" + i).remove("telnet_port_" + i).remove("telnet_username_" + i).remove("telnet_password_" + i).remove("telnet_reboot_command_" + i).remove("reboot_if_stalled_" + i).remove("stall_seconds_" + i).remove("cooldown_seconds_" + i); i++; }
         e.putBoolean("quad_enabled", configuredCameras > 1);
         e.apply();
+        if (Boolean.TRUE.equals(booleanField(forceForeground, false))) WatchdogService.start(this);
         saveSettings();
         if (configuredCameras > 1) {
             startQuad();
