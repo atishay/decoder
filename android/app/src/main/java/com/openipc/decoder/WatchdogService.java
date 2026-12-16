@@ -37,7 +37,7 @@ public final class WatchdogService extends Service {
         @Override public void run() {
             if (!BootReceiver.enabled(WatchdogService.this)) { stopSelf(); return; }
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("watchdog_suppressed", false)
-                    && !mainProcessAlive()) {
+                    && (!mainProcessAlive() || (BootReceiver.forceForeground(WatchdogService.this) && !Decoder.sShown))) {
                 if (++missingChecks >= 2) {
                     missingChecks = 0;
                     Intent open = new Intent(WatchdogService.this, Decoder.class)

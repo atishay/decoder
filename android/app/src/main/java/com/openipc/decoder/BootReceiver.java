@@ -28,10 +28,16 @@ public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "OpenIPCDecoder";
     /** In the "settings" preferences, so Reset (#171) turns it off too. */
     static final String PREF = "start_on_boot";
+    static final String FORCE_PREF = "force_foreground";
 
     static boolean enabled(Context context) {
         return context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean(PREF, false);
+    }
+
+    static boolean forceForeground(Context context) {
+        return context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean(FORCE_PREF, false);
     }
 
     static void setEnabled(Context context, boolean on) {
@@ -70,7 +76,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
                 .putBoolean("watchdog_suppressed", false).apply();
-        if (!enabled(context)) return;
+        if (!enabled(context) && !forceForeground(context)) return;
         // A firmware autorun opened it already: another start would pause and resume it,
         // which restarts every stream
         if (Decoder.openOrOpening()) {
