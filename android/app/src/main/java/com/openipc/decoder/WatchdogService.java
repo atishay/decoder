@@ -1,0 +1,81 @@
+package com.openipc.decoder;
+
+import android.app.ActivityManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.util.Log;
+
+/** Restarts the live-view activity after an unexpected main-process crash. */
+public final class WatchdogService extends Service {
+    private static final String CHANNEL = "watchdog";
+    private static final int NOTIFICATION_ID = 0x5744;
+    private static final long CHECK_MS = 5000;
+    private final Handler handler = new Handler();
+    private int missingChecks;
+
+    static void start(Context context) {
+        if (!BootReceiver.enabled(context)) return;
+        Intent i = new Intent(context, WatchdogService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i);
+            else context.startService(i);
+        } catch (RuntimeException e) {
+            Log.w("OpenIPCDecoder", "Watchdog could not start: " + e.getMessage());
+        }
+    }
+
+    private final Runnable check = new Runnable() {
+        @Override public void run() {
+            if (!BootReceiver.enabled(WatchdogService.this)) { stopSelf(); return; }
+            if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("watchdog_suppressed", false)
+                    && !mainProcessAlive()) {
+                if (++missingChecks >= 2) {
+                    missingChecks = 0;
+                    Intent open = new Intent(WatchdogService.this, Decoder.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    try { startActivity(open); Log.w("OpenIPCDecoder", "Watchdog restarted live view"); }
+                    catch (RuntimeException e) { Log.w("OpenIPCDecoder", "Watchdog restart blocked: " + e.getMessage()); }
+                }
+            } else missingChecks = 0;
+            handler.postDelayed(this, CHECK_MS);
+        }
+    };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(new NotificationChannel(
+                CHANNEL, "Decoder watchdog", NotificationManager.IMPORTANCE_LOW));
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL) : new Notification.Builder(this);
+        b.setSmallIcon(R.drawable.ic_launcher_foreground).setContentTitle("Decoder")
+                .setContentText("Live-view watchdog active").setOngoing(true)
+                .setContentIntent(PendingIntent.getActivity(this, 0,
+                        new Intent(this, Decoder.class), Build.VERSION.SDK_INT >= 23
+                                ? PendingIntent.FLAG_IMMUTABLE : 0));
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, b.build(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        else startForeground(NOTIFICATION_ID, b.build());
+        handler.post(check);
+    }
+
+    private boolean mainProcessAlive() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses())
+            if (getPackageName().equals(p.processName)) return true;
+        return false;
+    }
+
+    @Override public void onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy(); }
+    @Override public int onStartCommand(Intent intent, int flags, int startId) { return START_STICKY; }
+    @Override public IBinder onBind(Intent intent) { return null; }
+}

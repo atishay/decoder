@@ -2881,6 +2881,7 @@ public class Decoder extends Activity
         mSurface.removeCallbacks(singleUdpCheck);
         mSurface.postDelayed(singleUdpCheck, 1000);
         loadSettings();
+        WatchdogService.start(this);
         // Separate, LAN-only configuration service; it never touches the RTSP pipeline.
         ConfigServer.start(this);
         videoDecoder.setEnabled(true);

@@ -85,6 +85,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="The app's own read-only web page on the local network, kept after an update until the app is opened" />
         </service>
+        <service
+            android:name="WatchdogService"
+            android:exported="false"
+            android:process=":watchdog"
+            android:foregroundServiceType="specialUse" />
     </application>
 
 </manifest>
