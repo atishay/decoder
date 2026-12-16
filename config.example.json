@@ -5,19 +5,19 @@
     "auto_rotate_seconds": 0
   },
   "cameras": [
-    {"name":"Garden","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garden.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Pear","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@pear.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Apple","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@apple.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Garage Main Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.main.door.camera.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Garage Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.door.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Gallery","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@gallery.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Garage Side","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.side.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Yard","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@yard.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Treeway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@treeway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Driveway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@driveway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Deckway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@deckway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Doorway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@doorway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP"},
-    {"name":"Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP"},
-    {"name":"Front Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@front.door.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP"}
+    {"name":"Garden","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garden.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Pear","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@pear.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Apple","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@apple.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Garage Main Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.main.door.camera.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Garage Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.door.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Gallery","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@gallery.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Garage Side","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@garage.side.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Yard","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@yard.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Treeway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@treeway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Driveway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@driveway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Deckway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@deckway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Doorway","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@doorway.camera.e.lan:554/live/ch1","enabled":true,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Side Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@side.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"},
+    {"name":"Front Door","url":"rtsp://CAMERA_USER:CAMERA_PASSWORD@front.door.camera.e.lan:554/live/ch1","enabled":false,"transport":"TCP","telnet_host":null,"telnet_port":23,"telnet_username":"","telnet_password":"","reboot_if_stalled":false,"stall_seconds":60,"cooldown_seconds":600,"telnet_reboot_command":"reboot"}
   ]
 }
