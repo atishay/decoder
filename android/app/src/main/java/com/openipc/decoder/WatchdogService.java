@@ -21,6 +21,7 @@ public final class WatchdogService extends Service {
     private static final long CHECK_MS = 5000;
     private final Handler handler = new Handler();
     private int missingChecks;
+    private long backgroundSinceMs;
 
     static void start(Context context) {
         if (!BootReceiver.enabled(context) && !BootReceiver.forceForeground(context)) return;
@@ -37,8 +38,15 @@ public final class WatchdogService extends Service {
         @Override public void run() {
             if (!BootReceiver.enabled(WatchdogService.this)
                     && !BootReceiver.forceForeground(WatchdogService.this)) { stopSelf(); return; }
+            boolean missing = !mainProcessAlive();
+            boolean background = BootReceiver.forceForeground(WatchdogService.this) && !Decoder.sShown;
+            if (!background) backgroundSinceMs = 0;
+            else if (backgroundSinceMs == 0) backgroundSinceMs = android.os.SystemClock.elapsedRealtime();
+            int delay = BootReceiver.foregroundDelaySeconds(WatchdogService.this);
+            boolean reclaim = background && (delay == 0
+                    || android.os.SystemClock.elapsedRealtime() - backgroundSinceMs >= delay * 1000L);
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("watchdog_suppressed", false)
-                    && (!mainProcessAlive() || (BootReceiver.forceForeground(WatchdogService.this) && !Decoder.sShown))) {
+                    && (missing || reclaim)) {
                 if (++missingChecks >= 2) {
                     missingChecks = 0;
                     Intent open = new Intent(WatchdogService.this, Decoder.class)

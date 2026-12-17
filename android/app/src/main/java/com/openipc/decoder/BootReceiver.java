@@ -29,6 +29,7 @@ public class BootReceiver extends BroadcastReceiver {
     /** In the "settings" preferences, so Reset (#171) turns it off too. */
     static final String PREF = "start_on_boot";
     static final String FORCE_PREF = "force_foreground";
+    static final String FOREGROUND_DELAY_PREF = "foreground_delay_seconds";
 
     static boolean enabled(Context context) {
         return context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -38,6 +39,11 @@ public class BootReceiver extends BroadcastReceiver {
     static boolean forceForeground(Context context) {
         return context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean(FORCE_PREF, false);
+    }
+
+    static int foregroundDelaySeconds(Context context) {
+        return Math.max(0, context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt(FOREGROUND_DELAY_PREF, 0));
     }
 
     static void setEnabled(Context context, boolean on) {

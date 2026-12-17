@@ -811,6 +811,7 @@ public class Decoder extends Activity
         SharedPreferences pref = getSharedPreferences("settings", MODE_PRIVATE);
         root.put("dns_server", pref.getString("dns_server", ""));
         root.put("force_foreground", pref.getBoolean("force_foreground", false));
+        root.put("foreground_delay_seconds", pref.getInt(BootReceiver.FOREGROUND_DELAY_PREF, 0));
         Map<String, Object> grid = new LinkedHashMap<>();
         grid.put("page", gridPage + 1);
         grid.put("auto_rotate_seconds", gridAutoRotateSeconds);
@@ -844,6 +845,7 @@ public class Decoder extends Activity
     String applyConfig(Map<String, Object> root) {
         Object dns = root.get("dns_server");
         Object forceForeground = root.get("force_foreground");
+        Object foregroundDelay = root.get("foreground_delay_seconds");
         if (forceForeground != null && booleanField(forceForeground, null) == null) return "force_foreground must be boolean";
         if (dns != null && (!(dns instanceof String) || ((String) dns).length() > 1024
                 || !validDnsServers((String) dns))) return "dns_server must be a comma-separated list of IPv4 or IPv6 addresses";
@@ -853,6 +855,11 @@ public class Decoder extends Activity
         SharedPreferences.Editor e = getSharedPreferences("settings", MODE_PRIVATE).edit();
         if (dns instanceof String) e.putString("dns_server", ((String) dns).trim());
         if (forceForeground != null) e.putBoolean("force_foreground", Boolean.TRUE.equals(booleanField(forceForeground, false)));
+        if (foregroundDelay != null) {
+            int seconds = numberField(foregroundDelay, -1);
+            if (seconds < 0 || seconds > 86400) return "foreground_delay_seconds must be 0..86400";
+            e.putInt(BootReceiver.FOREGROUND_DELAY_PREF, seconds);
+        }
         Object gridValue = root.get("grid");
         if (gridValue instanceof Map) {
             Map<?, ?> grid = (Map<?, ?>) gridValue;
