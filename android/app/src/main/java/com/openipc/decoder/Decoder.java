@@ -735,7 +735,11 @@ public class Decoder extends Activity
         gridPage = 0;
         gridAutoRotateSeconds = 0;
         gridAutoRotate = false;
-        gridPaddingDp = pref.getInt("grid_padding_dp", 6);
+        // Increase the legacy default so existing installations are not left with clipped tiles.
+        gridPaddingDp = Math.max(12, pref.getInt("grid_padding_dp", 12));
+        if (pref.getInt("grid_padding_dp", 12) < 12) {
+            pref.edit().putInt("grid_padding_dp", gridPaddingDp).apply();
+        }
         if (menuManager != null) menuManager.setSlidesShown(slides);
         if (menuManager != null) menuManager.setStatsShown(showStats);
         SharedPreferences.Editor migrate = null;
