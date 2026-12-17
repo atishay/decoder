@@ -561,7 +561,7 @@ class QuadCell implements RtspSession.Callback {
                 && unitsArrived && !networkLoss;
     }
 
-    private boolean renderedWithin(long ms) {
+    boolean renderedWithin(long ms) {
         if (!jpeg) return decoder.renderedWithin(ms);
         long shown = lastJpegShownMs;
         return shown > 0 && System.nanoTime() / 1_000_000 - shown < ms;

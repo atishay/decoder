@@ -1865,6 +1865,27 @@ public class Decoder extends Activity
             quadLossGeneration[index]++;
         }
         if (index != U_CELL) captureQuadFrame(index);
+        // MediaCodec reports "started" before its first output buffer is rendered. During
+        // reconnects, revealing the SurfaceView at that point exposes one or more black
+        // buffers over the retained frame. Keep the retained image in front until output is
+        // confirmed; a first-ever stream has no retained image and can reveal immediately.
+        if (index != U_CELL && quadLastFrames[index] != null
+                && quadCells[index] != null && !quadCells[index].renderedWithin(300)) {
+            showQuadFallbackNow(index);
+            quadContainer.postDelayed(() -> revealQuadAfterFrame(index, 0), 150);
+            return;
+        }
+        revealQuadAfterFrame(index, 0);
+    }
+
+    private void revealQuadAfterFrame(int index, int attempts) {
+        if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
+        QuadCell cell = quadCells[index];
+        if (index != U_CELL && quadLastFrames[index] != null && cell != null
+                && !cell.renderedWithin(300) && attempts < 20) {
+            quadContainer.postDelayed(() -> revealQuadAfterFrame(index, attempts + 1), 150);
+            return;
+        }
         SurfaceView t = quadViews[index];
         t.setVisibility(View.VISIBLE);
         if (quadFallbackViews[index] != null) quadFallbackViews[index].setVisibility(View.GONE);
