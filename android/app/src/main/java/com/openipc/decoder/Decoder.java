@@ -1481,7 +1481,7 @@ public class Decoder extends Activity
         if (i != U_CELL && quadHadFrame[i]) {
             if (quadLossPending[i]) return;
             // Do not flash black for a transient loss. Keep the last frame visible, then dim it
-            // and identify the camera as offline only if the loss persists beyond five seconds.
+            // and identify the camera as offline only if the loss persists beyond ten seconds.
             showQuadFallbackNow(i);
             final long generation = ++quadLossGeneration[i];
             quadLossPending[i] = true;
@@ -1495,7 +1495,7 @@ public class Decoder extends Activity
                     quadStats[i].setVisibility(View.VISIBLE);
                     quadStats[i].bringToFront();
                 }
-            }, 5000);
+            }, QUAD_OFFLINE_GRACE_MS);
             return;
         }
         showQuadOverlayNow(i);
@@ -1596,7 +1596,7 @@ public class Decoder extends Activity
                 if (i != U_CELL) checkTelnetRecovery(gridPage * PAGE_SIZE + i, c.isConnected()
                         && !c.isPaused() && c.inFps() <= 0 && c.outFps() <= 0, now);
                 if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]
-                        && (!c.isConnected() || !c.showsVideo(5000))) showQuadOverlay(i);
+                        && (!c.isConnected() || !c.showsVideo(QUAD_OFFLINE_GRACE_MS))) showQuadOverlay(i);
                 // The corner text of every cell, or of none: menu D (#92)
                 v.setVisibility(showStats ? View.VISIBLE : View.GONE);
                 if (log) Log.i(TAG, "Quad-" + i + ": " + line);
@@ -1921,6 +1921,8 @@ public class Decoder extends Activity
 
     /** How long a request waits for the UI thread before it reports it as not responding. */
     private static final long DEBUG_UI_TIMEOUT_MS = 1000;
+    /** Brief camera stalls keep their cached frame before being labeled offline. */
+    private static final long QUAD_OFFLINE_GRACE_MS = 10_000;
     private final DebugServer.Source debugSource = new DebugServer.Source() {
         @Override public Map<String, Object> snapshot() { return debugSnapshot(); }
         @Override public byte[] snapshotJpeg(boolean labels) { return debugSnapshotJpeg(labels); }
