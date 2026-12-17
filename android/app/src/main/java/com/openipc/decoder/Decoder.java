@@ -1533,8 +1533,38 @@ public class Decoder extends Activity
         }
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
+        showOfflineWatermark(i);
         if (quadStats[i] != null) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
+    }
+
+    private void showOfflineWatermark(int i) {
+        if (i == U_CELL || quadViews[i] == null) return;
+        FrameLayout cell = (FrameLayout) quadViews[i].getParent();
+        TextView mark = (TextView) cell.findViewWithTag("quad_offline_watermark_" + i);
+        if (mark == null) {
+            mark = new TextView(this);
+            mark.setTag("quad_offline_watermark_" + i);
+            mark.setText("OFFLINE");
+            mark.setTextColor(Color.WHITE);
+            mark.setTextSize(18);
+            mark.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+            mark.setGravity(Gravity.CENTER);
+            mark.setBackgroundColor(0x66000000);
+            mark.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            cell.addView(mark);
+        }
+        mark.setVisibility(View.VISIBLE);
+        mark.bringToFront();
+    }
+
+    private void hideOfflineWatermark(int i) {
+        if (i < 0 || i >= quadViews.length || quadViews[i] == null) return;
+        View mark = ((FrameLayout) quadViews[i].getParent())
+                .findViewWithTag("quad_offline_watermark_" + i);
+        if (mark != null) mark.setVisibility(View.GONE);
     }
 
     private void showQuadOverlayNow(int i) {
@@ -1566,6 +1596,7 @@ public class Decoder extends Activity
         }
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
+        if (i != U_CELL && last == null) showOfflineWatermark(i);
         if (quadStats[i] != null) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
     }
@@ -1857,6 +1888,7 @@ public class Decoder extends Activity
 
     private void removeQuadOverlay(int index) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
+        hideOfflineWatermark(index);
         if (index != U_CELL) {
             quadHadFrame[index] = true;
             quadLossPending[index] = false;
