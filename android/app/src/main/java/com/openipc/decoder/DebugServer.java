@@ -56,6 +56,9 @@ final class DebugServer {
     private static final long REBIND_DELAY_MS = 10_000;
     /** A snapshot this young is served again: several viewers cost one capture (#98). */
     private static final long SNAPSHOT_REUSE_MS = 1000;
+    /** A bounded preview stream must not occupy a debug worker indefinitely. */
+    private static final long GRID_MJPEG_MAX_MS = 15_000;
+    private static final long GRID_MJPEG_INTERVAL_MS = 1000;
     /** The answer to a wrong password waits this long: about two guesses a second at most. */
     private static final long WRONG_PASSWORD_DELAY_MS = 1000;
 
@@ -359,6 +362,11 @@ final class DebugServer {
                 if (jpeg != null) reply(out, 200, "image/jpeg", jpeg);
                 else reply(out, 503, "text/plain", "No picture\n");
                 break;
+            case "/grid.mjpeg":
+                // This is deliberately a bounded MJPEG preview, not a second camera pipeline.
+                // Each frame comes from the same composed grid snapshot used by /snapshot.jpg.
+                streamGridMjpeg(out);
+                break;
             case "/log":
                 reply(out, 200, "text/plain; charset=utf-8", log.text());
                 break;
@@ -519,6 +527,40 @@ final class DebugServer {
             lastSnapshotMs[v] = android.os.SystemClock.elapsedRealtime();
             return jpeg;
         }
+    }
+
+    /**
+     * Sends the already-rendered grid as a short-lived MJPEG stream. This endpoint never reads
+     * mHosts or starts an RtspSession; it only asks the existing Source for its screen snapshot.
+     * It is intentionally bounded so a forgotten client cannot consume a decoder worker forever.
+     */
+    private void streamGridMjpeg(OutputStream out) throws IOException {
+        final String boundary = "decoder-grid";
+        String head = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: multipart/x-mixed-replace; boundary=" + boundary + "\r\n"
+                + "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
+        long end = android.os.SystemClock.elapsedRealtime() + GRID_MJPEG_MAX_MS;
+        while (android.os.SystemClock.elapsedRealtime() < end) {
+            byte[] jpeg = snapshotJpeg(false);
+            if (jpeg != null) {
+                String part = "--" + boundary + "\r\nContent-Type: image/jpeg\r\n"
+                        + "Content-Length: " + jpeg.length + "\r\n\r\n";
+                out.write(part.getBytes(StandardCharsets.ISO_8859_1));
+                out.write(jpeg);
+                out.write("\r\n".getBytes(StandardCharsets.ISO_8859_1));
+                out.flush();
+            }
+            try {
+                Thread.sleep(GRID_MJPEG_INTERVAL_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        out.flush();
     }
 
     /** The request line; the headers are read and dropped. Null on a closed connection. */

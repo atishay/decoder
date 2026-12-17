@@ -117,6 +117,8 @@ public class Decoder extends Activity
     private final SurfaceView[] quadViews = new SurfaceView[CELL_COUNT];
     /** A camera has rendered at least one frame; preserve that frame during short reconnects. */
     private final boolean[] quadHadFrame = new boolean[CELL_COUNT];
+    /** Invalidates delayed offline timers when a cell recovers or the grid is rebuilt. */
+    private final long[] quadLossGeneration = new long[CELL_COUNT];
     /** Last successful per-camera PixelCopy frame, used behind the offline overlay. */
     private final Bitmap[] quadLastFrames = new Bitmap[CELL_COUNT];
     private final ImageView[] quadFallbackViews = new ImageView[CELL_COUNT];
@@ -1203,6 +1205,7 @@ public class Decoder extends Activity
         quadContainer.removeAllViews();
         Arrays.fill(quadViews, null);
         Arrays.fill(quadHadFrame, false);
+        Arrays.fill(quadLossGeneration, 0L);
         Arrays.fill(quadLastFrames, null);
         Arrays.fill(quadFallbackViews, null);
         Arrays.fill(quadSnapshotPending, false);
@@ -1466,9 +1469,12 @@ public class Decoder extends Activity
         if (i != U_CELL && quadHadFrame[i]) {
             // Do not flash black for a transient loss. Keep the last frame visible, then dim it
             // and identify the camera as offline only if the loss persists beyond five seconds.
+            showQuadFallbackNow(i);
+            final long generation = ++quadLossGeneration[i];
             quadContainer.postDelayed(() -> {
-                if (i >= quadViews.length || !quadHadFrame[i] || quadViews[i] == null) return;
-                showQuadOverlayNow(i);
+                if (i >= quadViews.length || quadLossGeneration[i] != generation
+                        || !quadHadFrame[i] || quadViews[i] == null) return;
+                showQuadOfflineOverlayNow(i);
                 if (quadStats[i] != null) {
                     quadStats[i].setText("OFFLINE");
                     quadStats[i].setVisibility(View.VISIBLE);
@@ -1478,6 +1484,42 @@ public class Decoder extends Activity
             return;
         }
         showQuadOverlayNow(i);
+    }
+
+    /** Put the retained frame in front immediately, without declaring the camera offline. */
+    private void showQuadFallbackNow(int i) {
+        SurfaceView t = quadViews[i];
+        ImageView fallback = quadFallbackViews[i];
+        Bitmap last = quadLastFrames[i];
+        if (t == null || fallback == null || last == null) return;
+        t.setVisibility(View.GONE);
+        fallback.setImageBitmap(last);
+        fallback.setVisibility(View.VISIBLE);
+        fallback.bringToFront();
+        if (quadNames[i] != null) quadNames[i].bringToFront();
+        if (quadStats[i] != null && !showStats) quadStats[i].setVisibility(View.GONE);
+    }
+
+    /** Add the dim/status layer only after the loss grace period has elapsed. */
+    private void showQuadOfflineOverlayNow(int i) {
+        showQuadFallbackNow(i);
+        SurfaceView t = quadViews[i];
+        if (t == null) return;
+        FrameLayout cell = (FrameLayout) t.getParent();
+        View overlay = cell.findViewWithTag("quad_overlay_" + i);
+        if (overlay == null) {
+            overlay = new View(this);
+            overlay.setTag("quad_overlay_" + i);
+            overlay.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            overlay.setBackgroundColor(0x66000000);
+            cell.addView(overlay);
+        }
+        overlay.setVisibility(View.VISIBLE);
+        overlay.bringToFront();
+        if (quadStats[i] != null) quadStats[i].bringToFront();
+        if (quadNames[i] != null) quadNames[i].bringToFront();
     }
 
     private void showQuadOverlayNow(int i) {
@@ -1798,7 +1840,12 @@ public class Decoder extends Activity
 
     private void removeQuadOverlay(int index) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
-        if (index != U_CELL) quadHadFrame[index] = true;
+        if (index != U_CELL) {
+            quadHadFrame[index] = true;
+            // A recovery supersedes every pending loss timer. Without this, a timer from
+            // the previous disconnect could mark a healthy stream OFFLINE five seconds later.
+            quadLossGeneration[index]++;
+        }
         if (index != U_CELL) captureQuadFrame(index);
         SurfaceView t = quadViews[index];
         t.setVisibility(View.VISIBLE);
@@ -1807,6 +1854,8 @@ public class Decoder extends Activity
         if (overlay != null) {
             overlay.setVisibility(View.GONE);
         }
+        if (index != U_CELL && quadStats[index] != null
+                && !showStats) quadStats[index].setVisibility(View.GONE);
     }
 
     /** Periodically cache a camera frame so a reconnect never exposes a black SurfaceView. */
