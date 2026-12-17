@@ -119,6 +119,7 @@ public class Decoder extends Activity
     private final boolean[] quadHadFrame = new boolean[CELL_COUNT];
     /** Invalidates delayed offline timers when a cell recovers or the grid is rebuilt. */
     private final long[] quadLossGeneration = new long[CELL_COUNT];
+    private final boolean[] quadLossPending = new boolean[CELL_COUNT];
     /** Last successful per-camera PixelCopy frame, used behind the offline overlay. */
     private final Bitmap[] quadLastFrames = new Bitmap[CELL_COUNT];
     private final ImageView[] quadFallbackViews = new ImageView[CELL_COUNT];
@@ -1219,6 +1220,7 @@ public class Decoder extends Activity
         Arrays.fill(quadViews, null);
         Arrays.fill(quadHadFrame, false);
         Arrays.fill(quadLossGeneration, 0L);
+        Arrays.fill(quadLossPending, false);
         Arrays.fill(quadLastFrames, null);
         Arrays.fill(quadFallbackViews, null);
         Arrays.fill(quadSnapshotPending, false);
@@ -1477,13 +1479,16 @@ public class Decoder extends Activity
         SurfaceView t = quadViews[i];
         if (t == null) return;
         if (i != U_CELL && quadHadFrame[i]) {
+            if (quadLossPending[i]) return;
             // Do not flash black for a transient loss. Keep the last frame visible, then dim it
             // and identify the camera as offline only if the loss persists beyond five seconds.
             showQuadFallbackNow(i);
             final long generation = ++quadLossGeneration[i];
+            quadLossPending[i] = true;
             quadContainer.postDelayed(() -> {
                 if (i >= quadViews.length || quadLossGeneration[i] != generation
                         || !quadHadFrame[i] || quadViews[i] == null) return;
+                quadLossPending[i] = false;
                 showQuadOfflineOverlayNow(i);
                 if (quadStats[i] != null) {
                     quadStats[i].setText("OFFLINE");
@@ -1590,6 +1595,8 @@ public class Decoder extends Activity
                 v.setText(line);
                 if (i != U_CELL) checkTelnetRecovery(gridPage * PAGE_SIZE + i, c.isConnected()
                         && !c.isPaused() && c.inFps() <= 0 && c.outFps() <= 0, now);
+                if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]
+                        && (!c.isConnected() || !c.showsVideo(5000))) showQuadOverlay(i);
                 // The corner text of every cell, or of none: menu D (#92)
                 v.setVisibility(showStats ? View.VISIBLE : View.GONE);
                 if (log) Log.i(TAG, "Quad-" + i + ": " + line);
@@ -1852,6 +1859,7 @@ public class Decoder extends Activity
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
         if (index != U_CELL) {
             quadHadFrame[index] = true;
+            quadLossPending[index] = false;
             // A recovery supersedes every pending loss timer. Without this, a timer from
             // the previous disconnect could mark a healthy stream OFFLINE five seconds later.
             quadLossGeneration[index]++;
