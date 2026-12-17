@@ -1214,6 +1214,8 @@ public class Decoder extends Activity
      */
     private void buildQuadGrid(int size) {
         quadContainer.removeAllViews();
+        int framePad = dp(gridPaddingDp);
+        quadContainer.setPadding(framePad, framePad, framePad, framePad);
         Arrays.fill(quadViews, null);
         Arrays.fill(quadHadFrame, false);
         Arrays.fill(quadLossGeneration, 0L);
@@ -1310,11 +1312,8 @@ public class Decoder extends Activity
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
                 quadSelectFrames[idx] = frame;
-                LinearLayout.LayoutParams cellParams = new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
-                int pad = dp(gridPaddingDp);
-                cellParams.setMargins(pad, pad, pad, pad);
-                lr.addView(cell, cellParams);
+                lr.addView(cell, new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
             }
         }
     }
