@@ -1909,9 +1909,7 @@ public class Decoder extends Activity
         PixelCopy.request(view, bitmap, result -> {
             quadSnapshotPending[index] = false;
             if (result == PixelCopy.SUCCESS) {
-                Bitmap old = quadLastFrames[index];
                 quadLastFrames[index] = bitmap;
-                if (old != null && !old.isRecycled()) old.recycle();
             } else if (!bitmap.isRecycled()) {
                 bitmap.recycle();
             }
