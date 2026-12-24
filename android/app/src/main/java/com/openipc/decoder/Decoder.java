@@ -2254,7 +2254,8 @@ public class Decoder extends Activity
             updateProbes();
             int size = probeGridSize();
             long now = SystemClock.elapsedRealtime();
-            for (int i = 0; i < size * size; i++) {
+            int cellCount = Math.min(size * size, CELL_COUNT);
+            for (int i = 0; i < cellCount; i++) {
                 Snapshots.Cell c;
                 if (!onScreen(i)) {
                     c = new Snapshots.Cell();
@@ -2285,7 +2286,8 @@ public class Decoder extends Activity
             return cells;
         }
         int size = quadGridSize(mHosts, DEFAULT_URL);
-        for (int i = 0; i < size * size; i++) cells.add(snapshotCell(i));
+        int cellCount = Math.min(size * size, CELL_COUNT);
+        for (int i = 0; i < cellCount; i++) cells.add(snapshotCell(i));
         side[0] = size;
         return cells;
     }
@@ -2293,6 +2295,11 @@ public class Decoder extends Activity
     /** One multi-view cell of a snapshot; slot 0 is the U cell. UI thread only. */
     private Snapshots.Cell snapshotCell(int i) {
         Snapshots.Cell c = new Snapshots.Cell();
+        if (i < 0 || i >= CELL_COUNT) {
+            c.slot = 0;
+            c.label = StreamProbes.NOT_CONFIGURED;
+            return c;
+        }
         c.slot = i == U_CELL ? 0 : gridPage * PAGE_SIZE + i + 1;
         QuadCell[] quad = quadCells;
         QuadCell cell = quad != null && i < quad.length ? quad[i] : null;
