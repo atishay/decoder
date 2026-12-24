@@ -743,7 +743,7 @@ public class Decoder extends Activity
 
         // Restore the last camera and mode (#22); both are saved but were never read back
         mActive = clampSlot(pref.getInt("active", 0));
-        quadEnabled = pref.getBoolean("quad_enabled", false);
+        quadEnabled = pref.getBoolean("quad_enabled", true);
         showStats = pref.getBoolean("show_stats", false);
         slides = pref.getBoolean("slides", false);
         gridPage = Math.max(0, Math.min(1, pref.getInt("grid_page", 0)));
@@ -898,9 +898,9 @@ public class Decoder extends Activity
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
             if (padding < 0 || padding > 40) return "grid.padding_dp must be 0..40";
-            gridPage = 0; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
+            gridPage = page - 1; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
             gridPaddingDp = padding;
-            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", gridAutoRotateSeconds)
+            e.putInt("grid_page", gridPage).putInt("grid_auto_rotate_seconds", gridAutoRotateSeconds)
                     .putInt("grid_padding_dp", gridPaddingDp);
         }
         int i = 0;

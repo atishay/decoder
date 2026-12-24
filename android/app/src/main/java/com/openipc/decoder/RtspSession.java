@@ -49,7 +49,7 @@ class RtspSession {
     /** Lower bound for the keepalive interval (half the session timeout). */
     private static final int MIN_KEEPALIVE_MS = 250;
     /** Keep retries responsive without letting a dead camera create a retry herd. */
-    static volatile int maxRetryMs = 3000;
+    static volatile int maxRetryMs = 30000;
     private static final AtomicInteger initialOrder = new AtomicInteger();
     /** Auto transport: how long to wait for the first UDP video packet before using TCP. */
     static volatile long udpFirstPacketMs = 3000;
@@ -323,11 +323,6 @@ class RtspSession {
 
     private void watchdogLoop(int gen) {
         while (gen == generation) {
-            if (active && !DnsResolver.server(App.context).isEmpty()) {
-                Url current = null;
-                try { if (url != null && url.toLowerCase(Locale.ROOT).startsWith("rtsp://")) current = Url.parse(url); }
-                catch (IOException ignored) {}
-            }
             Keepalive k = keepalive;
             long nowMs = System.nanoTime() / 1_000_000;
             if (active && k != null && nowMs - k.lastSentMs >= k.intervalMs) {
