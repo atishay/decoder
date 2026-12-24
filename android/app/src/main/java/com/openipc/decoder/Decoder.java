@@ -196,6 +196,7 @@ public class Decoder extends Activity
     private final int[] mCooldownSeconds = new int[MAX_CAMERA_COUNT];
     private final long[] mStalledSinceMs = new long[MAX_CAMERA_COUNT];
     private final long[] mTelnetLastAttemptMs = new long[MAX_CAMERA_COUNT];
+    private final boolean[] mTelnetRestarting = new boolean[MAX_CAMERA_COUNT];
     /** Page shown in multi-view: 0 = slots 1-8, 1 = slots 9-16. */
     private int gridPage;
     private boolean gridAutoRotate;
@@ -1708,7 +1709,7 @@ public class Decoder extends Activity
     private void showQuadOverlay(int i) {
         SurfaceView t = quadViews[i];
         if (t == null) return;
-        if (i != U_CELL && quadHadFrame[i]) {
+        if (i != U_CELL && quadHadFrame[i] && quadLastFrames[i] != null) {
             if (quadLossPending[i]) return;
             // Start timing at the first missed frame, while preserving the value for
             // repeated health checks during this same outage.
@@ -1724,6 +1725,10 @@ public class Decoder extends Activity
             // the periodic health check may revisit the same outage and must not jump the clock.
             // Do not flash black for a transient loss. Keep the last frame visible, then dim it
             // and identify the camera as offline only if the loss persists beyond ten seconds.
+            if (SystemClock.elapsedRealtime() - quadOfflineSinceMs[i] >= QUAD_OFFLINE_GRACE_MS) {
+                showQuadOfflineOverlayNow(i);
+                return;
+            }
             showQuadFallbackNow(i);
             final long generation = ++quadLossGeneration[i];
             quadLossPending[i] = true;
@@ -1741,18 +1746,6 @@ public class Decoder extends Activity
             return;
         }
         showQuadOverlayNow(i);
-        // A camera with no first frame must never leave a bare black tile. Show a
-        // connection status immediately; it will be replaced by the real frame or
-        // the ping-aware OFFLINE/DISCONNECTED state later.
-        if (i != U_CELL && !quadHadFrame[i]) {
-            showOfflineWatermark(i);
-            View mark = ((FrameLayout) quadViews[i].getParent())
-                    .findViewWithTag("quad_offline_watermark_" + i);
-            if (mark instanceof TextView) {
-                QuadCell cell = quadCells != null && i < quadCells.length ? quadCells[i] : null;
-                ((TextView) mark).setText(cell != null ? cell.offlineLabel() : "CONNECTING");
-            }
-        }
     }
 
     /** Put the retained frame in front immediately, without declaring the camera offline. */
@@ -1809,7 +1802,7 @@ public class Decoder extends Activity
         if (mark == null) {
             mark = new TextView(this);
             mark.setTag("quad_offline_watermark_" + i);
-            mark.setText("OFFLINE");
+            mark.setText("CONNECTING");
             mark.setTextColor(Color.WHITE);
             mark.setTextSize(18);
             mark.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
@@ -1834,10 +1827,13 @@ public class Decoder extends Activity
             clockLp.topMargin = dp(56);
             cell.addView(clock, clockLp);
         }
-        if (quadCells != null && i >= 0 && i < quadCells.length && quadCells[i] != null) {
+        int slot = gridPage * PAGE_SIZE + i;
+        if (slot < CAM_COUNT && mTelnetRestarting[slot]) {
+            mark.setText("RESTARTING");
+        } else if (quadCells != null && i >= 0 && i < quadCells.length && quadCells[i] != null) {
             mark.setText(quadCells[i].offlineLabel());
         } else {
-            mark.setText("OFFLINE");
+            mark.setText("CONNECTING");
         }
         mark.setVisibility(View.VISIBLE);
         mark.bringToFront();
@@ -1966,9 +1962,7 @@ public class Decoder extends Activity
                 // A session can remain in "connecting" while DNS or RTSP is stuck and never
                 // emit a disconnected callback. Do not leave a bare black tile forever: after
                 // the normal grace period, show the same state watermark used after a loss.
-                if (i != U_CELL && !quadHadFrame[i] && quadOfflineSinceMs[i] > 0
-                        && SystemClock.elapsedRealtime() - quadOfflineSinceMs[i]
-                        >= QUAD_OFFLINE_GRACE_MS) {
+                if (i != U_CELL && !quadHadFrame[i] && !c.showsVideo(SNAPSHOT_LIVE_MS)) {
                     showQuadOverlay(i);
                     if (quadStats[i] != null) {
                         quadStats[i].setText(c.offlineLabel());
@@ -1976,7 +1970,7 @@ public class Decoder extends Activity
                     }
                 }
                 if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]) {
-                    if (c.isConnected()) {
+                    if (c.showsVideo(SNAPSHOT_LIVE_MS)) {
                         // A real decoded frame is authoritative: clear a stale status layer
                         // even if the decoder callback was delivered before the first frame.
                         removeQuadOverlay(i);
@@ -2009,7 +2003,14 @@ public class Decoder extends Activity
         TelnetRecovery.Policy p = telnetPolicy(slot);
         if (!TelnetRecovery.shouldRecover(p, nowMs, mStalledSinceMs[slot], mTelnetLastAttemptMs[slot])) return;
         mTelnetLastAttemptMs[slot] = nowMs;
-        new Thread(() -> TelnetRecovery.reboot(p), "telnet-recovery-" + slot).start();
+        mTelnetRestarting[slot] = true;
+        new Thread(() -> {
+            try {
+                TelnetRecovery.reboot(p);
+            } finally {
+                runOnUiThread(() -> mTelnetRestarting[slot] = false);
+            }
+        }, "telnet-recovery-" + slot).start();
     }
 
     private TelnetRecovery.Policy telnetPolicy(int slot) {
@@ -3839,6 +3840,13 @@ public class Decoder extends Activity
             }
             showQuadSelection(true);
             quadSelectedKey = selectedCameraKey(quadSelected);
+            int highlightedSlot = resolveSelectedCameraSlot();
+            if (highlightedSlot >= 0 && highlightedSlot < CAM_COUNT
+                    && mEnabled[highlightedSlot]) {
+                // Keep the global active slot synchronized with what the remote
+                // visibly highlighted; OK must never fall back to camera 1/audio.
+                mActive = highlightedSlot;
+            }
             if (quadSelected != U_CELL && quadCells != null
                     && quadSelected >= 0 && quadSelected < quadCells.length
                     && quadCells[quadSelected] != null) {
@@ -3910,19 +3918,28 @@ public class Decoder extends Activity
         if (quadSelected >= 0 && quadSelected < CELL_COUNT && quadViews[quadSelected] != null) {
             return;
         }
-        quadSelected = quadAudio >= 0 && quadAudio < CELL_COUNT && quadViews[quadAudio] != null
+        int localActive = mActive - gridPage * PAGE_SIZE;
+        quadSelected = localActive >= 0 && localActive < CELL_COUNT
+                && quadViews[localActive] != null ? localActive
+                : quadAudio >= 0 && quadAudio < CELL_COUNT && quadViews[quadAudio] != null
                 ? quadAudio : 0;
         quadSelectedKey = selectedCameraKey(quadSelected);
     }
 
     /** Open the tile selected in the current page; the only grid-to-single entry point. */
     private void openSelectedGridCamera() {
+        int highlightedCell = quadSelected;
+        String highlightedName = selectedCameraKey(highlightedCell);
         ensureQuadSelected();
+        int slot = resolveSelectedCameraSlot();
+        Log.i(TAG, "Grid OK: page=" + (gridPage + 1)
+                + " highlightedCell=" + highlightedCell + " highlightedName=" + highlightedName
+                + " effectiveCell=" + quadSelected + " resolvedSlot=" + (slot + 1)
+                + " resolvedName=" + (slot >= 0 && slot < CAM_COUNT ? cameraName(slot) : ""));
         if (quadSelected == U_CELL) {
             Toast.makeText(this, "The RTP input cannot open as a camera", Toast.LENGTH_SHORT).show();
             return;
         }
-        int slot = resolveSelectedCameraSlot();
         if (slot < 0 || slot >= CAM_COUNT || !mEnabled[slot]) {
             Toast.makeText(this, "Camera is disabled", Toast.LENGTH_SHORT).show();
             return;

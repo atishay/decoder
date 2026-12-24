@@ -552,7 +552,9 @@ class QuadCell implements RtspSession.Callback {
     String offlineLabel() {
         // RTSP failure alone is not proof that the camera is offline. The asynchronous
         // reachability probe is authoritative; until it completes, prefer DISCONNECTED.
-        return Boolean.FALSE.equals(hostReachable) ? "OFFLINE" : "DISCONNECTED";
+        if (!isConnected() && Boolean.FALSE.equals(hostReachable)) return "OFFLINE";
+        if ("connecting".equals(state) && problem == null) return "CONNECTING";
+        return "DISCONNECTED";
     }
 
     /** Start a cheap, non-blocking host ping when the RTSP session is unhealthy. */
