@@ -18,6 +18,10 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 
 class QuadCell implements RtspSession.Callback {
     private static final String TAG = "OpenIPCDecoder";
@@ -57,6 +61,16 @@ class QuadCell implements RtspSession.Callback {
     private volatile String state = "connecting";
     /** What keeps the cell from playing (connection error, decoder limit), or null. */
     private volatile String problem;
+    /** Cached host reachability, independent of RTSP state. */
+    private volatile Boolean hostReachable;
+    private volatile boolean reachabilityProbeRunning;
+    private volatile long lastReachabilityProbeMs;
+    private static final java.util.concurrent.ExecutorService REACHABILITY_EXECUTOR =
+            Executors.newFixedThreadPool(4, r -> {
+                Thread t = new Thread(r, "camera-reachability");
+                t.setDaemon(true);
+                return t;
+            });
     /** What a flowufo:// cell waits for (#187), shown instead of "Buffering…", or null. */
     private volatile String detail;
     /** Why the cell was paused to relieve the decoder (#83), or null. */
@@ -139,7 +153,13 @@ class QuadCell implements RtspSession.Callback {
             @Override public void onDecoderStarted() {
                 problem = null;
                 decoderStartedMs = System.nanoTime() / 1_000_000;
-                if (listener != null) listener.onRemoveOverlay(index);
+                // Codec creation precedes the first rendered frame. Removing the retained
+                // frame/status immediately exposes a black SurfaceView during that gap.
+                // Give the surface a short render window; a real frame callback will clear
+                // it sooner for JPEG streams.
+                if (listener != null) view.postDelayed(() -> {
+                    if (jpegShowing || decoder.renderedWithin(1000)) listener.onRemoveOverlay(index);
+                }, 2000);
             }
             @Override public void onDecoderFailed() {
                 // A decoder limit message says more; keep it
@@ -213,6 +233,7 @@ class QuadCell implements RtspSession.Callback {
             // Nothing may render into the surface once this returns, and a recreated surface
             // needs a decoder configured for it: close the decoder, the decode thread creates
             // a new one when the next surface is there
+            Log.d(TAG, tag + ": surfaceDestroyed; closing decoder");
             surface = null;
             decoder.closeDecoder();
             jpegRenderer.release();
@@ -527,6 +548,43 @@ class QuadCell implements RtspSession.Callback {
     /** A stream is coming in: "connected", paused or not. */
     boolean isConnected() { return "connected".equals(state); }
 
+    /** Distinguish a host that is unreachable from a reachable host whose RTSP stream failed. */
+    String offlineLabel() {
+        // RTSP failure alone is not proof that the camera is offline. The asynchronous
+        // reachability probe is authoritative; until it completes, prefer DISCONNECTED.
+        return Boolean.FALSE.equals(hostReachable) ? "OFFLINE" : "DISCONNECTED";
+    }
+
+    /** Start a cheap, non-blocking host ping when the RTSP session is unhealthy. */
+    void probeReachability(long nowMs) {
+        if ("connected".equals(state) || reachabilityProbeRunning
+                || nowMs - lastReachabilityProbeMs < 60_000) return;
+        lastReachabilityProbeMs = nowMs;
+        reachabilityProbeRunning = true;
+        REACHABILITY_EXECUTOR.execute(() -> {
+            boolean reachable = false;
+            try {
+                URI u = URI.create(host);
+                String name = u.getHost();
+                int port = u.getPort() > 0 ? u.getPort() : 554;
+                if (name != null) {
+                    InetAddress address = InetAddress.getByName(name);
+                    // ICMP is often blocked on camera VLANs. A TCP connect to the RTSP
+                    // service is a stronger reachability signal for this application.
+                    reachable = address.isReachable(700);
+                    if (!reachable) {
+                        try (Socket socket = new Socket()) {
+                            socket.connect(new InetSocketAddress(address, port), 900);
+                            reachable = true;
+                        } catch (Exception ignored) { }
+                    }
+                }
+            } catch (Exception ignored) { }
+            hostReachable = reachable;
+            reachabilityProbeRunning = false;
+        });
+    }
+
     /**
      * Connected, not paused and a frame shown within the last {@code ms} milliseconds (#98);
      * on key frames within KEY_FRAMES_LIVE_MS, or the cell would blink between key frames.
@@ -565,6 +623,11 @@ class QuadCell implements RtspSession.Callback {
         if (!jpeg) return decoder.renderedWithin(ms);
         long shown = lastJpegShownMs;
         return shown > 0 && System.nanoTime() / 1_000_000 - shown < ms;
+    }
+
+    /** Monotonic time of the last frame shown to the user, or 0 if none. */
+    long lastRenderedMs() {
+        return jpeg ? lastJpegShownMs : decoder.lastRenderedMs();
     }
 
     /** A decoder is set up, or MJPEG frames are being shown (#132). */
