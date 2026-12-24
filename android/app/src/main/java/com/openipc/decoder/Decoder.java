@@ -1896,6 +1896,9 @@ public class Decoder extends Activity
         overlay.bringToFront();
         // A black/unrendered tile must still identify its state; never leave a blank box.
         if (i != U_CELL) showOfflineWatermark(i);
+        if (quadStats[i] != null) {
+            quadStats[i].setVisibility(showStats && !quadEnabled ? View.VISIBLE : View.GONE);
+        }
         if (quadStats[i] != null && showStats && !quadEnabled) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
         bringSelectionFrameToFront(i);
@@ -2459,7 +2462,12 @@ public class Decoder extends Activity
         if (cell == null) {
             c.label = StreamProbes.NOT_CONFIGURED;
         } else {
-            c.label = stats != null ? stats.getText().toString() : "";
+            // Grid snapshots must match the clean TV wall: use the friendly camera
+            // name, never the per-cell diagnostic line. Diagnostics belong to the
+            // explicit single-camera/debug view only.
+            c.label = quadEnabled
+                    ? (i == U_CELL ? "RTP input" : cameraName(gridPage * PAGE_SIZE + i))
+                    : stats != null ? stats.getText().toString() : "";
             c.live = cell.showsVideo(SNAPSHOT_LIVE_MS);
             c.view = quadViews[i];
             if (i == U_CELL && !c.live) {
