@@ -494,6 +494,8 @@ public class Decoder extends Activity
         }
         if (slot == mActive && !quadEnabled) return;
         if (quadEnabled) {
+            Log.i(TAG, "Grid fullscreen: page=" + (gridPage + 1)
+                    + " slot=" + (slot + 1) + " name=" + cameraName(slot));
             mActive = slot;
             returnToGridOnBack = true;
             // Keep the last grid frame on top while the selected camera warms up.  Stopping
@@ -505,6 +507,8 @@ public class Decoder extends Activity
             // the whole grid and can leave the previous single frame (often Yard) on
             // screen while the selected camera is never opened.
             mHost = mHosts[slot];
+            Log.i(TAG, "Grid fullscreen stream: slot=" + (slot + 1)
+                    + " activeSlot=" + (mActive + 1) + " name=" + cameraName(slot));
             if (singleCameraName != null) singleCameraName.setText(cameraName(slot));
             if (mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL)) {
                 streamProbes.willShow(mHost);
@@ -1331,6 +1335,8 @@ public class Decoder extends Activity
         quadContainer.removeCallbacks(gridPageTick);
         buildQuadGrid(quadGridSize(mHosts, DEFAULT_URL));
         clearQuadViews(); createQuadCells();
+        Log.i(TAG, "Grid page: page=" + (gridPage + 1)
+                + " selection=cleared activeSlot=" + (mActive + 1));
         scheduleGridPageRotation();
     }
 
@@ -1435,6 +1441,8 @@ public class Decoder extends Activity
                     menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
                             mVersion, BuildConfig.GIT_HASH, mHosts);
                 });
+                // The activity owns D-pad selection; tiles remain clickable by touch.
+                quadViews[idx].setFocusable(false);
                 // Each cell is a FrameLayout so overlays can be stacked on the video
                 FrameLayout cell = new FrameLayout(this);
                 cell.addView(quadViews[idx], new FrameLayout.LayoutParams(
@@ -2790,7 +2798,8 @@ public class Decoder extends Activity
         int size = probeGridSize();
         long now = SystemClock.elapsedRealtime();
         List<Object> list = new ArrayList<>();
-        for (int i = 0; i < size * size; i++) {
+        int slotCount = Math.min(size * size, mHosts.length);
+        for (int i = 0; i < slotCount; i++) {
             boolean u = i == U_CELL;
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("slot", u ? "U" : i + 1);
@@ -3824,6 +3833,7 @@ public class Decoder extends Activity
             return true;
         }
         if (quadEnabled && !udpViewShown && quadContainer.getChildCount() > 1) {
+            int previousCell = quadSelected;
             int columns = 4;
             int rows = 2;
             boolean shown = quadSelected >= 0 && quadSelectFrames[quadSelected] != null
@@ -3841,6 +3851,12 @@ public class Decoder extends Activity
             showQuadSelection(true);
             quadSelectedKey = selectedCameraKey(quadSelected);
             int highlightedSlot = resolveSelectedCameraSlot();
+            if (previousCell != quadSelected || !shown) {
+                Log.i(TAG, "Grid selection: page=" + (gridPage + 1)
+                        + " previousCell=" + previousCell + " cell=" + quadSelected
+                        + " name=" + quadSelectedKey
+                        + " resolvedSlot=" + (highlightedSlot >= 0 ? highlightedSlot + 1 : "none"));
+            }
             if (highlightedSlot >= 0 && highlightedSlot < CAM_COUNT
                     && mEnabled[highlightedSlot]) {
                 // Keep the global active slot synchronized with what the remote
@@ -3930,7 +3946,11 @@ public class Decoder extends Activity
     private void openSelectedGridCamera() {
         int highlightedCell = quadSelected;
         String highlightedName = selectedCameraKey(highlightedCell);
-        ensureQuadSelected();
+        if (highlightedCell < 0 || highlightedCell >= quadViews.length
+                || quadViews[highlightedCell] == null || highlightedName == null) {
+            Log.i(TAG, "Grid OK ignored: no camera selected on page " + (gridPage + 1));
+            return;
+        }
         int slot = resolveSelectedCameraSlot();
         Log.i(TAG, "Grid OK: page=" + (gridPage + 1)
                 + " highlightedCell=" + highlightedCell + " highlightedName=" + highlightedName
