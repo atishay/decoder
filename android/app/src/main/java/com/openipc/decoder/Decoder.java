@@ -30,6 +30,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.text.TextUtils;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.GestureDetector;
@@ -63,6 +66,7 @@ import java.text.SimpleDateFormat;
 import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -127,8 +131,15 @@ public class Decoder extends Activity
     // Quad audio (#12): the cell whose sound plays, -1 for none
     private int quadAudio = -1;
     private final TextView[] quadAudioBadges = new TextView[CELL_COUNT];
-    /** Persistent camera-name label at the bottom of each visible grid tile. */
+    /** Persistent camera-name labels; their position changes slowly to reduce burn-in. */
     private final TextView[] quadNames = new TextView[CELL_COUNT];
+    private final Handler quadNameHandler = new Handler(Looper.getMainLooper());
+    private final Runnable quadNameRelocator = this::relocateQuadNames;
+    /** Slow watermark motion/color changes reduce static OLED/LCD image retention. */
+    private final Runnable[] quadOfflineMotion = new Runnable[CELL_COUNT];
+    private final int[] quadOfflineMotionStep = new int[CELL_COUNT];
+    private final long[] quadOfflineSinceMs = new long[CELL_COUNT];
+    private final Handler quadOfflineHandler = new Handler(Looper.getMainLooper());
     /** Small text in each cell's corner: stats while playing, otherwise the status (#80, #82). */
     private final TextView[] quadStats = new TextView[CELL_COUNT];
     /** Debug text in every cell (menu D), or in none (#92). */
@@ -144,7 +155,9 @@ public class Decoder extends Activity
     // Camera settings
     /** Camera slots, all visible in one 4x4 grid. */
     static final int CAM_COUNT = 16;
-    static final int PAGE_SIZE = 16;
+    // Keep the active decoder set small on low-end Android TV hardware. Two pages of
+    // eight cameras avoid starving the codec when all cameras are otherwise reachable.
+    static final int PAGE_SIZE = 8;
     static final int MAX_CAMERA_COUNT = 16;
     /** Retained off-grid U cell (pushed UDP RTP, #87). */
     static final int U_CELL = PAGE_SIZE;
@@ -733,9 +746,12 @@ public class Decoder extends Activity
         quadEnabled = pref.getBoolean("quad_enabled", false);
         showStats = pref.getBoolean("show_stats", false);
         slides = pref.getBoolean("slides", false);
-        gridPage = 0;
-        gridAutoRotateSeconds = 0;
-        gridAutoRotate = false;
+        gridPage = Math.max(0, Math.min(1, pref.getInt("grid_page", 0)));
+        // Two bounded pages of eight cameras; rotate by default so all configured cameras
+        // get an active decoder window without exceeding the TV's codec capacity.
+        gridAutoRotateSeconds = pref.getInt("grid_auto_rotate_seconds", 30);
+        if (gridAutoRotateSeconds < 5 || gridAutoRotateSeconds > 3600) gridAutoRotateSeconds = 30;
+        gridAutoRotate = gridAutoRotateSeconds > 0;
         // Increase the legacy default so existing installations are not left with clipped tiles.
         gridPaddingDp = Math.max(12, pref.getInt("grid_padding_dp", 12));
         if (pref.getInt("grid_padding_dp", 12) < 12) {
@@ -752,6 +768,14 @@ public class Decoder extends Activity
             // Auto for a slot that has never stored one (#112)
             mTransports[i] = Transport.Mode.stored(pref.getString("transport_" + i, null));
             mRotates[i] = pref.getInt("rotate_" + i, -1);
+            // Garden is mounted upside down. Keep an explicit user setting authoritative,
+            // but provide the intended default for existing installs that never stored a turn.
+            String storedName = pref.getString("camera_name_" + i, "");
+            if (mRotates[i] < 0 && storedName.toLowerCase(java.util.Locale.ROOT)
+                    .contains("garden")) {
+                mRotates[i] = 180;
+                pref.edit().putInt("rotate_" + i, 180).apply();
+            }
             mMirrors[i] = pref.getBoolean("mirror_" + i, false);
             mEnabled[i] = pref.getBoolean("enabled_" + i, true);
             mFallbackIps[i] = pref.getString("fallback_ip_" + i, "");
@@ -874,9 +898,9 @@ public class Decoder extends Activity
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
             if (padding < 0 || padding > 40) return "grid.padding_dp must be 0..40";
-            gridPage = 0; gridAutoRotateSeconds = 0; gridAutoRotate = false;
+            gridPage = 0; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
             gridPaddingDp = padding;
-            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", 0)
+            e.putInt("grid_page", 0).putInt("grid_auto_rotate_seconds", gridAutoRotateSeconds)
                     .putInt("grid_padding_dp", gridPaddingDp);
         }
         int i = 0;
@@ -1122,6 +1146,7 @@ public class Decoder extends Activity
 
     private void startQuad() {
         // Every cell gets its own session: a probe would be a second client of its camera
+        Arrays.fill(quadOfflineSinceMs, 0L);
         streamProbes.stopAll();
         if (rtspClient != null) {
             rtspClient.stop();
@@ -1142,6 +1167,8 @@ public class Decoder extends Activity
         quadEnabled = true;
         getSharedPreferences("settings", MODE_PRIVATE).edit()
                 .putBoolean("quad_enabled", true).apply();
+        // Start automatic page rotation on initial grid entry as well as after manual paging.
+        scheduleGridPageRotation();
     }
 
     private void stopQuad() {
@@ -1229,14 +1256,31 @@ public class Decoder extends Activity
         Arrays.fill(quadStats, null);
         Arrays.fill(quadSelectFrames, null);
         quadContainer.removeCallbacks(hideQuadSelection);
-        for (int row = 0; row < size; row++) {
+        quadNameHandler.removeCallbacks(quadNameRelocator);
+        int configured = 0;
+        for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
+            if (mEnabled[i] && mHosts[i] != null && !mHosts[i].isEmpty()
+                    && !mHosts[i].equals(DEFAULT_URL)) configured++;
+        }
+        // PAGE_SIZE is the active decoder budget. With two rotating pages of eight,
+        // the grid must create exactly 8 camera cells; creating the old 14-cell layout
+        // overruns quadViews/quadCells and crashes at the ninth cell.
+        int[] rowCounts = size == 1 ? new int[]{1} : (PAGE_SIZE <= 8 ? new int[]{4, 4}
+                : (configured <= 14 && size == 4 ? new int[]{4, 4, 3, 3}
+                : new int[]{4, 4, 4, 4}));
+        int cameraIndex = 0;
+        for (int row = 0; row < rowCounts.length; row++) {
             LinearLayout lr = new LinearLayout(this);
             lr.setOrientation(LinearLayout.HORIZONTAL);
             quadContainer.addView(lr, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-            int cellsInRow = row == size - 1 ? Math.min(3, size) : size;
+            int cellsInRow = rowCounts[row];
             for (int col = 0; col < cellsInRow; col++) {
-                int idx = size == 1 ? U_CELL : row * size + col;
+                int idx = size == 1 ? U_CELL : cameraIndex++;
+                if (idx < 0 || idx >= CELL_COUNT) {
+                    Log.e(TAG, "Skipping out-of-range grid cell " + idx);
+                    continue;
+                }
                 quadViews[idx] = new SurfaceView(this);
                 quadViews[idx].setOnClickListener(cv -> {
                     if (!touchTapOrKey()) return;
@@ -1300,7 +1344,8 @@ public class Decoder extends Activity
                 int slot = idx == U_CELL ? -1 : gridPage * PAGE_SIZE + idx;
                 name.setText(slot < 0 ? "RTP input" : cameraName(slot));
                 FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT, dp(24), Gravity.BOTTOM | Gravity.START);
+                        FrameLayout.LayoutParams.WRAP_CONTENT, dp(24), Gravity.BOTTOM | Gravity.START);
+                np.setMargins(dp(4), dp(4), dp(4), dp(4));
                 cell.addView(name, np);
                 quadNames[idx] = name;
                 // The cell a remote's long OK acts on (#263): a frame, no fill, above the video
@@ -1318,6 +1363,37 @@ public class Decoder extends Activity
                         0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
             }
         }
+        relocateQuadNames();
+    }
+
+    /**
+     * Move labels between corners in hour-sized phases. All tiles share the same phase so the
+     * wall remains visually consistent; a 60-second cadence keeps this unobtrusive.
+     */
+    private void relocateQuadNames() {
+        Calendar now = Calendar.getInstance();
+        int day = now.get(Calendar.DAY_OF_YEAR);
+        if (now.get(Calendar.HOUR_OF_DAY) < 2) day--;
+        int phase = Math.floorMod(day, 2);
+        for (int i = 0; i < quadNames.length; i++) {
+            TextView name = quadNames[i];
+            if (name == null) continue;
+            int corner = phase;
+            // Keep the layout fixed: changing LayoutParams can recreate every SurfaceView on
+            // this Rockchip device. Translation moves only the overlay, without relayout.
+            name.setTranslationX(0f);
+            int h = name.getParent() instanceof View ? ((View) name.getParent()).getHeight() : 0;
+            int y = corner == 0 ? dp(4) : Math.max(dp(4), h - name.getHeight() - dp(4));
+            name.setTranslationY(y - name.getTop());
+        }
+        Calendar next = (Calendar) now.clone();
+        next.add(Calendar.DAY_OF_YEAR, now.get(Calendar.HOUR_OF_DAY) >= 2 ? 1 : 0);
+        next.set(Calendar.HOUR_OF_DAY, 2);
+        next.set(Calendar.MINUTE, 0);
+        next.set(Calendar.SECOND, 0);
+        next.set(Calendar.MILLISECOND, 0);
+        long delay = Math.max(60_000L, next.getTimeInMillis() - now.getTimeInMillis());
+        quadNameHandler.postDelayed(quadNameRelocator, delay);
     }
 
     /** Port of the U cell (#68, #87); 5600 is the usual default for pushed RTP. */
@@ -1382,6 +1458,7 @@ public class Decoder extends Activity
                     i == U_CELL ? "" : mFallbackIps[slot]);
             quadCells[i].setSlotTurn(i != U_CELL ? mRotates[slot] : -1);
             quadCells[i].setSlotMirror(i != U_CELL && mMirrors[slot]);
+            // Start feeds immediately; delayed startup made the grid visibly populate too slowly.
             quadCells[i].start();
         }
         quadAudio = getSharedPreferences("settings", MODE_PRIVATE).getInt("quad_audio", -1);
@@ -1480,6 +1557,18 @@ public class Decoder extends Activity
         if (t == null) return;
         if (i != U_CELL && quadHadFrame[i]) {
             if (quadLossPending[i]) return;
+            // Start timing at the first missed frame, while preserving the value for
+            // repeated health checks during this same outage.
+            if (quadOfflineSinceMs[i] == 0) {
+                // Anchor the age to the last frame actually rendered, rather than to the
+                // later RTSP state transition. This prevents timers from jumping forward
+                // or starting at the same stale value after reconnects.
+                long last = quadCells != null && i < quadCells.length && quadCells[i] != null
+                        ? quadCells[i].lastRenderedMs() : 0L;
+                quadOfflineSinceMs[i] = last > 0 ? last : SystemClock.elapsedRealtime();
+            }
+            // Start time is initialized once by showOfflineWatermark(). Do not reset it here:
+            // the periodic health check may revisit the same outage and must not jump the clock.
             // Do not flash black for a transient loss. Keep the last frame visible, then dim it
             // and identify the camera as offline only if the loss persists beyond ten seconds.
             showQuadFallbackNow(i);
@@ -1499,6 +1588,15 @@ public class Decoder extends Activity
             return;
         }
         showQuadOverlayNow(i);
+        // A camera with no first frame must never leave a bare black tile. Show a
+        // connection status immediately; it will be replaced by the real frame or
+        // the ping-aware OFFLINE/DISCONNECTED state later.
+        if (i != U_CELL && !quadHadFrame[i]) {
+            showOfflineWatermark(i);
+            View mark = ((FrameLayout) quadViews[i].getParent())
+                    .findViewWithTag("quad_offline_watermark_" + i);
+            if (mark instanceof TextView) ((TextView) mark).setText("CONNECTING");
+        }
     }
 
     /** Put the retained frame in front immediately, without declaring the camera offline. */
@@ -1507,7 +1605,9 @@ public class Decoder extends Activity
         ImageView fallback = quadFallbackViews[i];
         Bitmap last = quadLastFrames[i];
         if (t == null || fallback == null || last == null) return;
-        t.setVisibility(View.GONE);
+        // Keep the SurfaceView alive. Hiding/showing it recreates the Rockchip surface and can
+        // make every camera disappear together during a transient reconnect.
+        t.setVisibility(View.VISIBLE);
         fallback.setImageBitmap(last);
         fallback.setVisibility(View.VISIBLE);
         fallback.bringToFront();
@@ -1517,6 +1617,9 @@ public class Decoder extends Activity
 
     /** Add the dim/status layer only after the loss grace period has elapsed. */
     private void showQuadOfflineOverlayNow(int i) {
+        if (quadOfflineSinceMs[i] == 0) {
+            quadOfflineSinceMs[i] = SystemClock.elapsedRealtime();
+        }
         showQuadFallbackNow(i);
         SurfaceView t = quadViews[i];
         if (t == null) return;
@@ -1540,6 +1643,7 @@ public class Decoder extends Activity
 
     private void showOfflineWatermark(int i) {
         if (i == U_CELL || quadViews[i] == null) return;
+        if (quadOfflineSinceMs[i] == 0) quadOfflineSinceMs[i] = SystemClock.elapsedRealtime();
         FrameLayout cell = (FrameLayout) quadViews[i].getParent();
         TextView mark = (TextView) cell.findViewWithTag("quad_offline_watermark_" + i);
         if (mark == null) {
@@ -1549,15 +1653,68 @@ public class Decoder extends Activity
             mark.setTextColor(Color.WHITE);
             mark.setTextSize(18);
             mark.setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD);
+            mark.setPadding(dp(8), dp(4), dp(8), dp(4));
             mark.setGravity(Gravity.CENTER);
-            mark.setBackgroundColor(0x66000000);
-            mark.setLayoutParams(new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT));
-            cell.addView(mark);
+            mark.setBackgroundColor(Color.TRANSPARENT);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER);
+            cell.addView(mark, lp);
+            TextView clock = new TextView(this);
+            clock.setTag("quad_offline_clock_" + i);
+            clock.setTextColor(0xFFAAAAAA);
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, 30f);
+            clock.setTypeface(Brass.digital(this));
+            clock.setGravity(Gravity.CENTER);
+            clock.setPadding(dp(8), 0, dp(8), 0);
+            FrameLayout.LayoutParams clockLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+            clockLp.topMargin = dp(56);
+            cell.addView(clock, clockLp);
+        }
+        if (quadCells != null && i >= 0 && i < quadCells.length && quadCells[i] != null) {
+            mark.setText(quadCells[i].offlineLabel());
+        } else {
+            mark.setText("OFFLINE");
         }
         mark.setVisibility(View.VISIBLE);
         mark.bringToFront();
+        final TextView watermark = mark;
+        final TextView clock = (TextView) cell.findViewWithTag("quad_offline_clock_" + i);
+        if (clock != null) {
+            clock.setVisibility(View.VISIBLE);
+            clock.bringToFront();
+        }
+        if (quadOfflineMotion[i] == null) {
+            quadOfflineMotion[i] = new Runnable() {
+                @Override public void run() {
+                    if (watermark.getVisibility() != View.VISIBLE) return;
+                    long elapsed = Math.max(0, SystemClock.elapsedRealtime() - quadOfflineSinceMs[i]);
+                    long totalSeconds = elapsed / 1000L;
+                    String age = String.format(java.util.Locale.ROOT, "%02d:%02d:%02d",
+                            totalSeconds / 3600L, (totalSeconds / 60L) % 60L, totalSeconds % 60L);
+                    if (clock != null) clock.setText(age);
+                    // Day/night styles are aligned across the entire grid: top during the day,
+                    // bottom overnight, never a different position per camera.
+                    int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+                    watermark.setTranslationY(hour >= 7 && hour < 19 ? 0f : dp(24));
+                    watermark.setTranslationX(0f);
+                    watermark.setTextColor(Color.WHITE);
+                    if (clock != null) {
+                        // Keep the two labels apart: clock bottom when OFFLINE is top,
+                        // and clock top when OFFLINE is bottom.
+                        // Keep the elapsed timer at the top for the disconnected state.
+                        boolean disconnected = "DISCONNECTED".equals(watermark.getText().toString());
+                        clock.setTranslationY(disconnected || hour < 7 || hour >= 19 ? 0f : dp(56));
+                    }
+                    watermark.postDelayed(this, 1000L);
+                }
+            };
+        }
+        quadOfflineHandler.removeCallbacks(quadOfflineMotion[i]);
+        quadOfflineHandler.post(quadOfflineMotion[i]);
     }
 
     private void hideOfflineWatermark(int i) {
@@ -1565,6 +1722,11 @@ public class Decoder extends Activity
         View mark = ((FrameLayout) quadViews[i].getParent())
                 .findViewWithTag("quad_offline_watermark_" + i);
         if (mark != null) mark.setVisibility(View.GONE);
+        View clock = ((FrameLayout) quadViews[i].getParent())
+                .findViewWithTag("quad_offline_clock_" + i);
+        if (clock != null) clock.setVisibility(View.GONE);
+        quadOfflineSinceMs[i] = 0;
+        if (quadOfflineMotion[i] != null) quadOfflineHandler.removeCallbacks(quadOfflineMotion[i]);
     }
 
     private void showQuadOverlayNow(int i) {
@@ -1574,7 +1736,8 @@ public class Decoder extends Activity
         ImageView fallback = quadFallbackViews[i];
         Bitmap last = quadLastFrames[i];
         if (i != U_CELL && fallback != null && last != null) {
-            t.setVisibility(View.GONE);
+            // Leave the hardware surface attached while the retained frame is on top.
+            t.setVisibility(View.VISIBLE);
             fallback.setImageBitmap(last);
             fallback.setVisibility(View.VISIBLE);
             fallback.bringToFront();
@@ -1596,7 +1759,8 @@ public class Decoder extends Activity
         }
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
-        if (i != U_CELL && last == null) showOfflineWatermark(i);
+        // A black/unrendered tile must still identify its state; never leave a blank box.
+        if (i != U_CELL) showOfflineWatermark(i);
         if (quadStats[i] != null) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
     }
@@ -1624,10 +1788,18 @@ public class Decoder extends Activity
                 if (c == null || v == null) continue;
                 String line = c.sample(now);
                 v.setText(line);
+                if (i != U_CELL) c.probeReachability(now);
                 if (i != U_CELL) checkTelnetRecovery(gridPage * PAGE_SIZE + i, c.isConnected()
                         && !c.isPaused() && c.inFps() <= 0 && c.outFps() <= 0, now);
-                if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]
-                        && (!c.isConnected() || !c.showsVideo(QUAD_OFFLINE_GRACE_MS))) showQuadOverlay(i);
+                if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]) {
+                    if (c.isConnected()) {
+                        // A real decoded frame is authoritative: clear a stale status layer
+                        // even if the decoder callback was delivered before the first frame.
+                        removeQuadOverlay(i);
+                    } else {
+                        showQuadOverlay(i);
+                    }
+                }
                 // The corner text of every cell, or of none: menu D (#92)
                 v.setVisibility(showStats ? View.VISIBLE : View.GONE);
                 if (log) Log.i(TAG, "Quad-" + i + ": " + line);
@@ -1667,6 +1839,7 @@ public class Decoder extends Activity
     static final long STUCK_MS = 20_000;
     /** Since when the condition holds, or -1 (monotonic ms; Qodo on #147: time, not ticks). */
     private long stuckSinceMs = -1;
+    private boolean quadRecoveryAttempted;
     private TextView stuckBanner;
 
     /**
@@ -1703,12 +1876,27 @@ public class Decoder extends Activity
         }
         long now = System.nanoTime() / 1_000_000;
         stuckSinceMs = stuckSince(stuckSinceMs, now, receiving, anyOutput);
-        showDecoderStuck(isStuck(stuckSinceMs, now));
+        boolean stuck = isStuck(stuckSinceMs, now);
+        if (anyOutput || receiving == 0) quadRecoveryAttempted = false;
+        if (stuck && !quadRecoveryAttempted) {
+            quadRecoveryAttempted = true;
+            recoverQuadDecoders(cells);
+        }
+        showDecoderStuck(stuck);
+    }
+
+    /** Recover the shared hardware decoder after a confirmed stall, without rebuilding the grid. */
+    private void recoverQuadDecoders(QuadCell[] cells) {
+        Log.w(TAG, "Decoder stalled with input arriving; restarting camera decoder sessions");
+        for (QuadCell cell : cells) if (cell != null) cell.stop();
+        for (QuadCell cell : cells) if (cell != null) cell.start();
+        stuckSinceMs = -1;
     }
 
     /** Leaving or rebuilding the grid: a fresh count, no banner (Qodo on #147). */
     private void resetDecoderStuck() {
         stuckSinceMs = -1;
+        quadRecoveryAttempted = false;
         showDecoderStuck(false);
     }
 
@@ -1830,8 +2018,10 @@ public class Decoder extends Activity
             QuadCell c = cells[d.index];
             switch (d.action) {
                 case PROMOTE:
-                    c.setKeyFramesOnly(false);
-                    Log.i(TAG, "Quad-" + d.index + ": full rate");
+                    // Never promote a grid tile to full-rate decoding on this TV.
+                    // Keeping all tiles on key frames avoids saturating the hardware decoder.
+                    c.setKeyFramesOnly(true);
+                    Log.i(TAG, "Quad-" + d.index + ": kept at key frames");
                     break;
                 case DEMOTE:
                     c.setKeyFramesOnly(true);
@@ -1888,7 +2078,6 @@ public class Decoder extends Activity
 
     private void removeQuadOverlay(int index) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
-        hideOfflineWatermark(index);
         if (index != U_CELL) {
             quadHadFrame[index] = true;
             quadLossPending[index] = false;
@@ -1912,6 +2101,10 @@ public class Decoder extends Activity
 
     private void revealQuadAfterFrame(int index, int attempts) {
         if (index < 0 || index >= quadViews.length || quadViews[index] == null) return;
+        // A delayed reveal can outlive a page/grid rebuild. Ignore it rather than
+        // dereferencing the cleared cell array and crashing the activity.
+        if (index != U_CELL && (quadCells == null || index >= quadCells.length
+                || quadCells[index] == null)) return;
         QuadCell cell = quadCells[index];
         if (index != U_CELL && quadLastFrames[index] != null && cell != null
                 && !cell.renderedWithin(300) && attempts < 20) {
@@ -1919,6 +2112,8 @@ public class Decoder extends Activity
             return;
         }
         SurfaceView t = quadViews[index];
+        // Only clear the offline clock after a real decoded frame is confirmed.
+        hideOfflineWatermark(index);
         t.setVisibility(View.VISIBLE);
         if (quadFallbackViews[index] != null) quadFallbackViews[index].setVisibility(View.GONE);
         View overlay = ((View) t.getParent()).findViewWithTag("quad_overlay_" + index);
@@ -1954,7 +2149,7 @@ public class Decoder extends Activity
     /** How long a request waits for the UI thread before it reports it as not responding. */
     private static final long DEBUG_UI_TIMEOUT_MS = 1000;
     /** Brief camera stalls keep their cached frame before being labeled offline. */
-    private static final long QUAD_OFFLINE_GRACE_MS = 10_000;
+    private static final long QUAD_OFFLINE_GRACE_MS = 60_000;
     private final DebugServer.Source debugSource = new DebugServer.Source() {
         @Override public Map<String, Object> snapshot() { return debugSnapshot(); }
         @Override public byte[] snapshotJpeg(boolean labels) { return debugSnapshotJpeg(labels); }
@@ -1962,7 +2157,46 @@ public class Decoder extends Activity
             RtspClient c = rtspClient;
             return c != null ? c.jieliRaw(which) : Jieli.Client.lastRaw(which);
         }
+        @Override public boolean control(String action) {
+            if (action == null) return false;
+            runOnUiThread(() -> performHttpControl(action));
+            return true;
+        }
     };
+
+    private void performHttpControl(String action) {
+        if (action.startsWith("camera:")) {
+            try {
+                int slot = Integer.parseInt(action.substring(7)) - 1;
+                if (slot >= 0 && slot < MAX_CAMERA_COUNT && mEnabled[slot]) {
+                    mActive = slot; saveSettings(); startStreams();
+                }
+            } catch (NumberFormatException ignored) { }
+            return;
+        }
+        switch (action) {
+            case "up": onArrowDown(KeyEvent.KEYCODE_DPAD_UP, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)); break;
+            case "down": onArrowDown(KeyEvent.KEYCODE_DPAD_DOWN, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)); break;
+            case "left": onArrowDown(KeyEvent.KEYCODE_DPAD_LEFT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT)); break;
+            case "right": onArrowDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)); break;
+            case "page_up": if (quadEnabled) switchGridPage(0); break;
+            case "page_down": if (quadEnabled) switchGridPage(1); break;
+            case "grid": if (!quadEnabled) startQuad(); else stopQuad(); break;
+            case "restream":
+                if (quadEnabled) { stopQuad(); startQuad(); }
+                else { stopStreams(); startStreams(); }
+                break;
+            case "decoder_restart":
+                resetDecoderStuck(); closeDecoder(); startStreams(); break;
+            case "settings": onShowSettings(); break;
+            case "ok":
+            case "menu": menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
+                    mVersion, BuildConfig.GIT_HASH, mHosts); break;
+            case "back": onBackPressed(); break;
+            case "screenshot": takeScreenshot(); break;
+            default: return;
+        }
+    }
     /** A cell counts as playing in a snapshot when it showed a frame this recently (#98). */
     private static final long SNAPSHOT_LIVE_MS = 2000;
     /** Last status of the single view, from updateStatus(). */
@@ -3407,10 +3641,10 @@ public class Decoder extends Activity
     public void onBackPressed() {
         if (menuManager.isPopupShowing()) { menuManager.dismissPopup(); return; }
         if (udpViewShown) { leaveUdpView(); startStreams(); return; }
-        if (!quadEnabled) { startQuad(); return; }
-        getSharedPreferences("settings", MODE_PRIVATE).edit()
-                .putBoolean("watchdog_suppressed", true).apply();
-        super.onBackPressed();
+        // The TV remote's Back button is the Settings shortcut on the home/grid page.
+        // Do not exit the launcher or silently switch modes; users can leave via the
+        // Settings dialog/menu when they actually intend to.
+        onShowSettings();
     }
 
     /** A held OK or Menu with the menu closed: the long press of a touch screen (#263). */
