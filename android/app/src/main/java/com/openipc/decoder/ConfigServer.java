@@ -58,12 +58,28 @@ final class ConfigServer {
             String[] first = head.split("\\n", 2)[0].trim().split(" ");
             if (first.length < 2) { reply(s, 400, "Bad request\n", "text/plain"); return; }
             String path = first[1].split("\\?", 2)[0]; int len = headerInt(head, "Content-Length");
-            if (len < 0 || len > MAX_BODY) { reply(s, 413, "Body too large\n", "text/plain"); return; }
+            boolean apkUpdate = "POST".equals(first[0]) && "/update.apk".equals(path);
+            if (apkUpdate && !ApkUpdateManager.authorized(App.context, headerValue(head, "X-Update-Token"))) {
+                reply(s, 401, "update token required\n", "text/plain"); return;
+            }
+            int limit = apkUpdate ? ApkUpdateManager.maxBytes() : MAX_BODY;
+            if (len < 0 || len > limit) { reply(s, 413, "Body too large\n", "text/plain"); return; }
             byte[] body = readFully(in, len);
             if ("GET".equals(first[0]) && ("/".equals(path) || "/index.html".equals(path))) reply(s, 200, page(), "text/html; charset=utf-8");
             else if ("GET".equals(first[0]) && "/codemirror.js".equals(path)) reply(s, 200, asset("config/codemirror.js"), "text/javascript; charset=utf-8");
             else if ("GET".equals(first[0]) && "/codemirror.css".equals(path)) reply(s, 200, asset("config/codemirror.css"), "text/css; charset=utf-8");
             else if ("GET".equals(first[0]) && "/config".equals(path)) reply(s, 200, get(), "application/json; charset=utf-8");
+            else if ("GET".equals(first[0]) && "/logs".equals(path)) reply(s, 200, DebugServer.get().logText(), "text/plain; charset=utf-8");
+            else if ("GET".equals(first[0]) && "/stats.json".equals(path)) reply(s, 200, DebugServer.get().statsJson(), "application/json; charset=utf-8");
+            else if ("GET".equals(first[0]) && "/preview.jpg".equals(path)) {
+                byte[] image = DebugServer.get().previewJpeg();
+                if (image == null) reply(s, 503, "No preview\n", "text/plain");
+                else reply(s, 200, image, "image/jpeg");
+            }
+            else if (apkUpdate) {
+                String result = ApkUpdateManager.install(App.context, body);
+                reply(s, result.startsWith("update staged") ? 200 : 400, result + "\n", "text/plain");
+            }
             else if (("POST".equals(first[0]) || "PUT".equals(first[0])) && "/config".equals(path)) {
                 if (body == null) { reply(s, 400, "Incomplete body\n", "text/plain"); return; }
                 String error = put(new String(body, StandardCharsets.UTF_8));
@@ -102,6 +118,10 @@ final class ConfigServer {
         for (String line : h.split("\\n")) { int p = line.indexOf(':'); if (p > 0 && wanted.equalsIgnoreCase(line.substring(0,p).trim())) try { return Integer.parseInt(line.substring(p+1).trim()); } catch (NumberFormatException e) { return -1; } }
         return 0;
     }
+    private static String headerValue(String h, String wanted) {
+        for (String line : h.split("\\n")) { int p = line.indexOf(':'); if (p > 0 && wanted.equalsIgnoreCase(line.substring(0,p).trim())) return line.substring(p+1).trim(); }
+        return null;
+    }
     private static byte[] readFully(InputStream in, int n) throws IOException {
         byte[] b = new byte[n]; int at = 0; while (at < n) { int k = in.read(b, at, n-at); if (k < 0) return null; at += k; } return b;
     }
@@ -116,7 +136,25 @@ final class ConfigServer {
         byte[] b = body.getBytes(StandardCharsets.UTF_8); String status = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 413 ? "Payload Too Large" : "Not Found";
         OutputStream o = s.getOutputStream(); o.write(("HTTP/1.1 " + code + " " + status + "\r\nContent-Type: " + type + "\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII)); o.write(b); o.flush();
     }
+    private static void reply(Socket s, int code, byte[] body, String type) throws IOException {
+        byte[] b = body == null ? new byte[0] : body;
+        String status = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 413 ? "Payload Too Large" : "Not Found";
+        OutputStream o = s.getOutputStream();
+        o.write(("HTTP/1.1 " + code + " " + status + "\r\nContent-Type: " + type
+                + "\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII));
+        o.write(b); o.flush();
+    }
     private static String page() {
-        return "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Decoder config</title><link rel=stylesheet href=/codemirror.css><style>body{font:16px sans-serif;max-width:1000px;margin:2em auto;padding:0 1em;background:#111;color:#eee}button{padding:.7em 1.5em;margin:.6em .4em 0 0}</style><h1>Decoder configuration</h1><p>LAN-only. GET redacts URL credentials; enter them explicitly before saving.</p><textarea id=editor></textarea><br><button onclick=load()>Load</button><button onclick=save()>Save</button><pre id=status></pre><script src=/codemirror.js></script><script>const cm=CodeMirror.fromTextArea(editor,{lineNumbers:true,mode:{name:'javascript',json:true}});async function load(){let r=await fetch('/config');cm.setValue(JSON.stringify(await r.json(),null,2));status.textContent='Loaded'}async function save(){try{let r=await fetch('/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:cm.getValue()});status.textContent=await r.text()}catch(e){status.textContent=e}}load()</script>";
+        return "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Decoder</title><style>\n"
+                + "*{box-sizing:border-box}body{font:16px system-ui,sans-serif;max-width:1280px;margin:0 auto;padding:18px;background:#111;color:#eee}h1{margin:0 0 14px;font-size:26px}h2{font-size:18px;margin:0 0 10px}button,a.button{display:inline-block;padding:10px 16px;margin:0 8px 8px 0;border:1px solid #555;border-radius:8px;background:#242424;color:#fff;text-decoration:none;cursor:pointer}button.primary,a.primary{background:#1769aa;border-color:#318bd1;font-weight:600}.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:14px}.card{background:#1b1b1b;border:1px solid #333;border-radius:12px;padding:14px;margin:12px 0}.preview{width:100%;max-height:58vh;min-height:220px;object-fit:contain;background:#000;border-radius:8px}.status{color:#aaa;margin:4px 0 12px}.cameras{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}.camera{padding:10px;background:#242424;border-radius:8px;cursor:pointer}.camera:hover{background:#303030}.camera small{display:block;color:#aaa;margin-top:4px}.advanced{margin-top:18px}.advanced summary{cursor:pointer;color:#aaa;padding:8px 0}textarea{width:100%;min-height:55vh;background:#111;color:#eee;border:1px solid #444;border-radius:6px;padding:10px;font:14px monospace}@media(max-width:650px){body{padding:10px}.preview{min-height:160px}}\n"
+                + "</style></head><body><h1>Decoder</h1><div class=toolbar><button class='primary' onclick=go('/')>Live Grid</button><button onclick=control('page_down')>Previous page</button><button onclick=control('page_up')>Next page</button><button id=cycle>Auto-cycle: on</button><a class=button href='#settings'>Settings</a></div>"
+                + "<section class=card><h2>Live preview</h2><img id=preview class=preview src=/preview.jpg><div id=state class=status>Loading camera status…</div></section>"
+                + "<section class=card><h2>Cameras</h2><div id=cameras class=cameras></div></section>"
+                + "<details id=settings class=card><summary>Settings</summary><p class=status>Detailed configuration is available below. Credentials are redacted on GET; enter them explicitly before saving.</p><textarea id=editor></textarea><p><button onclick=load()>Load</button><button class=primary onclick=save()>Save</button></p><pre id=saveStatus class=status></pre></details>"
+                + "<details class=advanced><summary>Advanced</summary><p><a class=button href=/stats.json target=_blank>Live stats</a><a class=button href=/logs target=_blank>Logs</a><button onclick=debugOpen('/report.txt')>Report</button><button onclick=debugOpen('/snapshot.jpg')>Snapshot</button><button onclick=control('restream')>Force restream</button><button onclick=control('decoder_restart')>Restart decoder</button></p></details>"
+                + "<script>const preview=document.getElementById('preview'),state=document.getElementById('state'),cameras=document.getElementById('cameras');let config={},cycling=true;function debug(action){return 'http://'+location.hostname+':8085/control?action='+action}"
+                + "function debugOpen(path){window.open('http://'+location.hostname+':8085'+path,'_blank')}function control(action){window.open(debug(action),'_blank')}function go(path){window.open('http://'+location.hostname+':8085'+path,'_blank')}async function load(){let r=await fetch('/config');config=await r.json();editor.value=JSON.stringify(config,null,2);renderCameras();saveStatus.textContent='Loaded'}function renderCameras(){let list=config.cameras||config.camera||[];if(!Array.isArray(list))list=Object.values(list);cameras.innerHTML=list.map((c,i)=>{let n=c.name||c.title||('Camera '+(i+1));return '<div class=camera onclick=control(\"camera:'+(i+1)+'\")><strong>'+(i+1)+'. '+n+'</strong><small>Click to open</small></div>'}).join('')||'<div class=status>No cameras configured</div>'}"
+                + "async function save(){try{let r=await fetch('/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:editor.value});saveStatus.textContent=await r.text();load()}catch(e){saveStatus.textContent=e}}document.getElementById('cycle').onclick=()=>{cycling=!cycling;cycle.textContent='Auto-cycle: '+(cycling?'on':'off')};setInterval(()=>{preview.src='/preview.jpg?t='+Date.now();if(cycling)fetch(debug('page_up')).catch(()=>{})},3000);load()</script></body></html>";
     }
 }
