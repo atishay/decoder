@@ -26,8 +26,8 @@ android {
         applicationId "com.openipc.decoder"
         minSdk 21
         targetSdk 36
-        versionCode 75
-        versionName "2.30.3"
+        versionCode 76
+        versionName "2.30.4"
         // Keep only these locales of the libraries' resources, as in the other OpenIPC apps
         resourceConfigurations += ['en', 'ru', 'zh-rCN']
 

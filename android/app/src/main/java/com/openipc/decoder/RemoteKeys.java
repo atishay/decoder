@@ -97,4 +97,20 @@ final class RemoteKeys {
         }
         return row * size + col;
     }
+
+    /** Move in a rectangular camera grid, keeping the selection inside the valid cell count. */
+    static int moveCell(int cell, int columns, int rows, int count, int keyCode) {
+        if (columns < 1 || rows < 1 || count < 1 || cell < 0 || cell >= count) return 0;
+        int row = cell / columns;
+        int col = cell % columns;
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_DPAD_UP: row = Math.max(0, row - 1); break;
+            case KeyEvent.KEYCODE_DPAD_DOWN: row = Math.min(rows - 1, row + 1); break;
+            case KeyEvent.KEYCODE_DPAD_LEFT: col = Math.max(0, col - 1); break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT: col = Math.min(columns - 1, col + 1); break;
+            default: break;
+        }
+        int next = row * columns + col;
+        return next < count ? next : cell;
+    }
 }

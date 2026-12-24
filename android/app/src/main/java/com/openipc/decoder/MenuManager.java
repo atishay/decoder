@@ -554,7 +554,8 @@ class MenuManager {
 
     private void applyQualityColor(TextView btn, int slot, boolean quadEnabled,
                                     int mActive, String[] mHosts) {
-        if (mHosts[slot] == null || mHosts[slot].isEmpty() || mHosts[slot].equals(DEFAULT_URL)) {
+        if (slot < 0 || slot >= mHosts.length || mHosts[slot] == null
+                || mHosts[slot].isEmpty() || mHosts[slot].equals(DEFAULT_URL)) {
             btn.setTextColor(Brass.INK_OFF);
         } else if (slot == mActive && !quadEnabled) {
             btn.setTextColor(mActiveQualityColor);

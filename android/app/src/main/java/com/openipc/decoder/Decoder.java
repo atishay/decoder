@@ -111,6 +111,7 @@ public class Decoder extends Activity
     private int mFitHeight;
     private Surface mVideoSurface;
     private TextView statusText;
+    private TextView singleCameraName;
     private float mDensity;
     private View mClearOverlay;
 
@@ -153,12 +154,11 @@ public class Decoder extends Activity
     private ExecutorService quadAudioExecutor;
 
     // Camera settings
-    /** Camera slots, all visible in one 4x4 grid. */
-    static final int CAM_COUNT = 16;
-    // Keep the active decoder set small on low-end Android TV hardware. Two pages of
-    // eight cameras avoid starving the codec when all cameras are otherwise reachable.
-    static final int PAGE_SIZE = 7;
+    // Maximum slots accepted from the JSON configuration. The active camera count is derived
+    // from enabled entries; this is only the array/configuration safety limit.
     static final int MAX_CAMERA_COUNT = 14;
+    static final int CAM_COUNT = MAX_CAMERA_COUNT;
+    static final int PAGE_SIZE = 7;
     /** Retained off-grid U cell (pushed UDP RTP, #87). */
     static final int U_CELL = PAGE_SIZE;
     /** Multi-view cells: one page of slots and the U cell. */
@@ -347,6 +347,7 @@ public class Decoder extends Activity
         mSurface = findViewById(R.id.video_surface);
         mSurface.setKeepScreenOn(true);
         statusText = findViewById(R.id.status_text);
+        singleCameraName = findViewById(R.id.single_camera_name);
         // the layout's monospace is the fallback; the brand's Brass Mono from the assets (#306)
         statusText.setTypeface(Brass.mono(this));
         debugUrls = findViewById(R.id.debug_urls);
@@ -1043,6 +1044,7 @@ public class Decoder extends Activity
 
     private void applyActiveCamera() {
         mHost = mHosts[mActive];
+        if (singleCameraName != null) singleCameraName.setText(cameraName(mActive));
         resetZoom();
         if (!mEnabled[mActive] || mHost == null || mHost.isEmpty() || mHost.equals(DEFAULT_URL)) {
             updateStatus("unconfigured");
@@ -1189,6 +1191,7 @@ public class Decoder extends Activity
     // ====================== Quad mode ======================
 
     private void startQuad() {
+        if (singleCameraName != null) singleCameraName.setVisibility(View.GONE);
         // Every cell gets its own session: a probe would be a second client of its camera
         Arrays.fill(quadOfflineSinceMs, 0L);
         streamProbes.stopAll();
@@ -3593,6 +3596,7 @@ public class Decoder extends Activity
         } else {
             // The views may still be in Quad layout from before the pause
             quadContainer.setVisibility(View.GONE);
+            if (singleCameraName != null) singleCameraName.setVisibility(View.VISIBLE);
             resetDecoderStuck();
             mSurface.setVisibility(View.VISIBLE);
             boolean configured = mEnabled[mActive] && mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL);
@@ -3729,11 +3733,13 @@ public class Decoder extends Activity
             return true;
         }
         if (quadEnabled && !udpViewShown && quadContainer.getChildCount() > 1) {
-            int size = quadContainer.getChildCount();
+            int columns = 4;
+            int rows = 2;
             boolean shown = quadSelected >= 0 && quadSelectFrames[quadSelected] != null
                     && quadSelectFrames[quadSelected].getVisibility() == View.VISIBLE;
             // The first arrow only shows where the selection is; the next ones move it
-            if (shown) quadSelected = RemoteKeys.moveCell(quadSelected, size, keyCode);
+            if (shown) quadSelected = RemoteKeys.moveCell(quadSelected, columns, rows,
+                    PAGE_SIZE, keyCode);
             else ensureQuadSelected();
             showQuadSelection(true);
             return true;
@@ -3763,7 +3769,7 @@ public class Decoder extends Activity
         }
         if (menuManager.isPopupShowing()) { menuManager.dismissPopup(); return; }
         if (udpViewShown) { leaveUdpView(); startStreams(); return; }
-        if (isSingleView() && returnToGridOnBack) {
+        if (isSingleView()) {
             returnToGridOnBack = false;
             startQuad();
             return;
