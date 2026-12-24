@@ -498,6 +498,9 @@ public class Decoder extends Activity
             // on Rockchip devices while the first key frame was still being decoded.
             stopQuadForTransition();
             saveSettings();
+            // The grid selection is page-local; mActive is now the selected global
+            // slot. Start that slot explicitly before waiting for its first frame.
+            startStreams();
             waitForSingleTransitionFrame();
             return;
         }
@@ -3755,11 +3758,7 @@ public class Decoder extends Activity
                 okDown = false;
                 if (!okHeld && !event.isCanceled() && !menuManager.isPopupShowing()) {
                     if (quadEnabled && !udpViewShown) {
-                        ensureQuadSelected();
-                        int selected = quadSelected;
-                        int slot = gridPage * PAGE_SIZE + selected;
-                        if (selected != U_CELL && slot >= 0 && slot < CAM_COUNT
-                                && mEnabled[slot]) onSwitchCamera(slot);
+                        openSelectedGridCamera();
                     } else {
                         menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
                                 mVersion, BuildConfig.GIT_HASH, mHosts);
@@ -3848,10 +3847,9 @@ public class Decoder extends Activity
             startQuad();
             return;
         }
-        // The TV remote's Back button is the Settings shortcut on the home/grid page.
-        // Do not exit the launcher or silently switch modes; users can leave via the
-        // Settings dialog/menu when they actually intend to.
-        onShowSettings();
+        // The grid is the stable home screen. Back must not open single-camera
+        // settings or change modes; use the explicit menu/settings action instead.
+        return;
     }
 
     /** A held OK or Menu with the menu closed: the long press of a touch screen (#263). */
@@ -3883,6 +3881,21 @@ public class Decoder extends Activity
         }
         quadSelected = quadAudio >= 0 && quadAudio < CELL_COUNT && quadViews[quadAudio] != null
                 ? quadAudio : 0;
+    }
+
+    /** Open the tile selected in the current page; the only grid-to-single entry point. */
+    private void openSelectedGridCamera() {
+        ensureQuadSelected();
+        if (quadSelected == U_CELL) {
+            Toast.makeText(this, "The RTP input cannot open as a camera", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        int slot = gridPage * PAGE_SIZE + quadSelected;
+        if (slot < 0 || slot >= CAM_COUNT || !mEnabled[slot]) {
+            Toast.makeText(this, "Camera is disabled", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        onSwitchCamera(slot);
     }
 
     /** The frame on the selected cell for a while, or on none. */
