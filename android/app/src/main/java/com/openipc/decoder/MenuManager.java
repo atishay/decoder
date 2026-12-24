@@ -262,7 +262,7 @@ class MenuManager {
         mSettingsBtn = wordItem(modeRow, "Settings", cell);
         mWebUiBtn = wordItem(modeRow, "WebUI", cell);
         // Grid is the view, Slides the playback mode: both may be on (#153)
-        final TextView quadBtn = wordItem(modeRow, "Grid", cell);
+        final TextView quadBtn = wordItem(modeRow, "Live Grid", cell);
         if (quadEnabled) highlightItem(quadBtn);
         mCachedQuadBtn = quadBtn;
         quadBtn.setOnClickListener(v -> {
@@ -474,7 +474,7 @@ class MenuManager {
         // measured in the keys' own face (#306): Brass Serif is wider than the system serif
         paint.setTypeface(Brass.serif(activity));
         float widest = 0;
-        for (String w : new String[]{"Settings", "WebUI", "Grid", "Slides",
+        for (String w : new String[]{"Settings", "WebUI", "Live Grid", "Slides",
                 "Exit", "Reset", "Debug", "UDP"}) {
             widest = Math.max(widest, paint.measureText(w));
         }
