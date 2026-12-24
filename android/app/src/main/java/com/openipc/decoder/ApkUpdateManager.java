@@ -60,6 +60,7 @@ final class ApkUpdateManager {
             long candidateVersion = Build.VERSION.SDK_INT >= 28 ? candidate.getLongVersionCode() : candidate.versionCode;
             if (candidateVersion <= installedVersion) return "APK version is not newer";
         } catch (PackageManager.NameNotFoundException e) { return "installed package not found"; }
+        catch (Exception e) { return "cannot verify APK signature: " + e.getMessage(); }
 
         try (FileInputStream in = new FileInputStream(file)) {
             PackageInstaller installer = pm.getPackageInstaller();
