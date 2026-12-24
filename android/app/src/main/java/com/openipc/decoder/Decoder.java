@@ -919,9 +919,13 @@ public class Decoder extends Activity
             if (!(item instanceof Map)) return "each camera must be an object";
             Map<?, ?> c = (Map<?, ?>) item; Object name = c.get("name"), url = c.get("url"), tr = c.get("transport");
             if (!(name instanceof String) || ((String) name).trim().isEmpty() || ((String) name).length() > 64) return "camera name is invalid";
-            if (!(url instanceof String) || ((String) url).length() > 2048 || !validCameraUrl((String) url)) return "camera url is invalid or redacted";
+            if (!(url instanceof String) || ((String) url).length() > 2048) return "camera url is invalid or redacted";
+            String submittedUrl = (String) url;
+            boolean redacted = submittedUrl.contains("***@") || submittedUrl.contains("***:");
+            if (!redacted && !validCameraUrl(submittedUrl)) return "camera url is invalid or redacted";
             Transport.Mode mode = tr == null ? Transport.Mode.TCP : Transport.Mode.parse(String.valueOf(tr));
-            mHosts[i] = sanitizeUrl((String) url); mUnreadable[i] = null; mTransports[i] = mode;
+            if (!redacted) mHosts[i] = sanitizeUrl(submittedUrl);
+            mUnreadable[i] = null; mTransports[i] = mode;
             Object enabled = c.get("enabled");
             if (enabled != null && booleanField(enabled, null) == null) return "camera enabled must be boolean";
             mEnabled[i] = enabled == null || Boolean.TRUE.equals(booleanField(enabled, false));
