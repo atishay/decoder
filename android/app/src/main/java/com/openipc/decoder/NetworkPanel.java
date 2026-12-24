@@ -247,7 +247,7 @@ final class NetworkPanel {
 
     private static void start(Activity a, boolean askNotifications) {
         // the tunnel tells the server the page's port: right after the app's start the page may
-        // not have it yet (8085 taken: 8086); wait for it rather than restart the tunnel then
+        // Wait for the unified web service to settle before starting the tunnel.
         if (!DebugServer.get().settled()) {
             pendingStart = () -> start(a, askNotifications);
             return;
@@ -329,7 +329,7 @@ final class NetworkPanel {
         content.addView(Brass.band(a, "Decoder", false));
         CheckBox remote = check(a, "Allow remote access", WebPort.allowed(a));
         content.addView(remote);
-        // the web page: its port (8085 unless set; the next free one when taken) and password,
+        // the unified web page port and password,
         // from the local network and the tunnel alike
         int webPort = DebugServer.get().port();
         content.addView(label(a, "Port" + (webPort != 0 && webPort != WebPort.get(a)

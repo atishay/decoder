@@ -32,7 +32,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Serves what the decoder knows about itself on the port of {@link WebPort} (8085 unless Network
+ * Supplies the decoder's debug routes to the unified 8081 web service.
  * sets another; the next free one when it is taken, #284), for a browser or curl:
  * {@code /} a page refreshing itself, {@code /stats.json} the same as JSON, {@code /log} the
  * app's recent log, {@code /report.txt} both in one file to download (#207). On unless Settings → Allow remote access is off (#286); a client outside the local network gets 403. With a password set in

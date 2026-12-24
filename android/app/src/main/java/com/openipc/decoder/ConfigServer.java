@@ -59,8 +59,7 @@ final class ConfigServer {
             if (first.length < 2) { reply(s, 400, "Bad request\n", "text/plain"); return; }
             String path = first[1].split("\\?", 2)[0]; int len = headerInt(head, "Content-Length");
             String query = first[1].contains("?") ? first[1].substring(first[1].indexOf('?') + 1) : "";
-            boolean apkUpdate = "POST".equals(first[0]) && "/update.apk".equals(path);
-            int limit = apkUpdate ? ApkUpdateManager.maxBytes() : MAX_BODY;
+            int limit = MAX_BODY;
             if (len < 0 || len > limit) { reply(s, 413, "Body too large\n", "text/plain"); return; }
             byte[] body = readFully(in, len);
             if ("GET".equals(first[0]) && ("/".equals(path) || "/index.html".equals(path))) reply(s, 200, page(), "text/html; charset=utf-8");
@@ -76,10 +75,6 @@ final class ConfigServer {
             }
             else if ("GET".equals(first[0]) && isEmbeddedDebugPath(path)) {
                 DebugServer.get().serve(s.getOutputStream(), path, query);
-            }
-            else if (apkUpdate) {
-                String result = ApkUpdateManager.install(App.context, body);
-                reply(s, result.startsWith("update staged") ? 200 : 400, result + "\n", "text/plain");
             }
             else if (("POST".equals(first[0]) || "PUT".equals(first[0])) && "/config".equals(path)) {
                 if (body == null) { reply(s, 400, "Incomplete body\n", "text/plain"); return; }

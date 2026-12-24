@@ -76,7 +76,6 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
-        <receiver android:name="UpdateInstallReceiver" android:exported="false" />
         <!-- The web page alone after an update, until the app is opened (#288) -->
         <service
             android:name="WebService"

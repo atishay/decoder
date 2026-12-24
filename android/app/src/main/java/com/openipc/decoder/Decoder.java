@@ -50,6 +50,8 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -271,6 +273,10 @@ public class Decoder extends Activity
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) this::onBackPressed);
+        }
         sOpening = true;
         setContentView(R.layout.decoder);
 
@@ -860,6 +866,15 @@ public class Decoder extends Activity
                     .putString("transport_" + mActive, mTransports[mActive].name())
                     .apply();
             intent.removeExtra(Intent.EXTRA_TEXT);
+        } else {
+            // Normal launches always start at the camera wall. A shared camera link is the
+            // explicit exception and remains a single-camera launch.
+            int configured = 0;
+            for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
+                if (mEnabled[i] && mHosts[i] != null && !mHosts[i].isEmpty()
+                        && !mHosts[i].equals(DEFAULT_URL)) configured++;
+            }
+            if (configured > 1) quadEnabled = true;
         }
         applyActiveCamera();
     }
@@ -3615,6 +3630,9 @@ public class Decoder extends Activity
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         Log.d(TAG, "Key pressed: " + keyCode);
         switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                onBackPressed();
+                return true;
             case KeyEvent.KEYCODE_PAGE_UP:
             case KeyEvent.KEYCODE_CHANNEL_UP:
                 if (quadEnabled && !menuManager.isPopupShowing()) { switchGridPage(0); return true; }
@@ -3686,6 +3704,8 @@ public class Decoder extends Activity
     @Override
     public boolean onKeyUp(int keyCode, KeyEvent event) {
         switch (keyCode) {
+            case KeyEvent.KEYCODE_BACK:
+                return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 // Only an OK whose press reached this activity: the release of an OK that

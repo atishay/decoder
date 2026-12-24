@@ -16,7 +16,7 @@ import android.content.Context;
  */
 final class WebPort {
     static final int DEFAULT = 8081;
-    /** The set port and the ports after it that are tried: 8085 to 8094 by default. */
+    /** Retained settings compatibility; the unified service defaults to 8081. */
     static final int TRIES = 10;
     /** No privileged ports: an app cannot open them. */
     static final int MIN = 1024;
