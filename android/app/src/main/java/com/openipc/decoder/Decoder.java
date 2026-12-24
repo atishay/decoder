@@ -260,6 +260,8 @@ public class Decoder extends Activity
     private boolean arrowRepeated;
     /** The multi-view cell a long OK or Menu acts on, -1 before the first key. */
     private int quadSelected = -1;
+    /** Stable identity of the highlighted camera; survives grid cell rebuilds. */
+    private String quadSelectedKey;
     private boolean returnToGridOnBack;
     private boolean settingsOpen;
     /** A frame around each cell, shown on the selected one for a while after a key. */
@@ -498,19 +500,7 @@ public class Decoder extends Activity
             // on Rockchip devices while the first key frame was still being decoded.
             stopQuadForTransition();
             saveSettings();
-            // The grid selection is page-local; mActive is now the selected global
-            // slot. Let the quad-audio worker finish shutting down before starting
-            // the single stream; starting both in the same turn can crash native audio.
-            final int selectedSlot = slot;
-            quadContainer.postDelayed(() -> {
-                // A later OK press supersedes this transition; never reopen an older
-                // camera after the user has selected another tile.
-                if (mActive != selectedSlot || quadEnabled) return;
-                startStreams();
-                // Do not reveal the single surface until this selected stream has
-                // actually produced a frame; an old grid frame must not win the race.
-                waitForSingleTransitionFrame();
-            }, 150L);
+            waitForSingleTransitionFrame();
             return;
         }
         mActive = slot;
@@ -1314,6 +1304,7 @@ public class Decoder extends Activity
     private void switchGridPage(int page) {
         if (!quadEnabled || udpViewShown) return;
         quadSelected = -1;
+        quadSelectedKey = null;
         gridPage = page <= 0 ? 0 : 1;
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("grid_page", gridPage).apply();
         if (quadCells != null) for (QuadCell cell : quadCells) if (cell != null) cell.stop();
@@ -1644,14 +1635,7 @@ public class Decoder extends Activity
         quadAudioExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "quad-audio"));
         quadAudioExecutor.execute(() -> {
             while (gen == quadAudioGen && !Thread.currentThread().isInterrupted()) {
-                try {
-                    audioManager.playPcmFrame();
-                } catch (Throwable t) {
-                    // Audio is optional; never let a native audio failure terminate
-                    // the decoder process or take the video grid down with it.
-                    Log.e(TAG, "Quad audio worker stopped", t);
-                    break;
-                }
+                audioManager.playPcmFrame();
             }
         });
     }
@@ -3824,6 +3808,7 @@ public class Decoder extends Activity
                         : 0;
             }
             showQuadSelection(true);
+            quadSelectedKey = selectedCameraKey(quadSelected);
             if (quadSelected != U_CELL && quadCells != null
                     && quadSelected >= 0 && quadSelected < quadCells.length
                     && quadCells[quadSelected] != null) {
@@ -3897,6 +3882,7 @@ public class Decoder extends Activity
         }
         quadSelected = quadAudio >= 0 && quadAudio < CELL_COUNT && quadViews[quadAudio] != null
                 ? quadAudio : 0;
+        quadSelectedKey = selectedCameraKey(quadSelected);
     }
 
     /** Open the tile selected in the current page; the only grid-to-single entry point. */
@@ -3906,12 +3892,28 @@ public class Decoder extends Activity
             Toast.makeText(this, "The RTP input cannot open as a camera", Toast.LENGTH_SHORT).show();
             return;
         }
-        int slot = gridPage * PAGE_SIZE + quadSelected;
+        int slot = resolveSelectedCameraSlot();
         if (slot < 0 || slot >= CAM_COUNT || !mEnabled[slot]) {
             Toast.makeText(this, "Camera is disabled", Toast.LENGTH_SHORT).show();
             return;
         }
         onSwitchCamera(slot);
+    }
+
+    private String selectedCameraKey(int cell) {
+        if (cell < 0 || cell == U_CELL) return null;
+        int slot = gridPage * PAGE_SIZE + cell;
+        return slot >= 0 && slot < CAM_COUNT ? mHosts[slot] : null;
+    }
+
+    private int resolveSelectedCameraSlot() {
+        if (quadSelectedKey != null) {
+            for (int i = 0; i < CAM_COUNT; i++) {
+                if (mEnabled[i] && quadSelectedKey.equals(mHosts[i])) return i;
+            }
+        }
+        int slot = gridPage * PAGE_SIZE + quadSelected;
+        return slot >= 0 && slot < CAM_COUNT ? slot : -1;
     }
 
     /** The frame on the selected cell for a while, or on none. */
