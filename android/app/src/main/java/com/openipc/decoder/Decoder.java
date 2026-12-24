@@ -500,6 +500,16 @@ public class Decoder extends Activity
             // on Rockchip devices while the first key frame was still being decoded.
             stopQuadForTransition();
             saveSettings();
+            // Start only the resolved camera. Do not call startStreams(): it reloads
+            // the whole grid and can leave the previous single frame (often Yard) on
+            // screen while the selected camera is never opened.
+            applyActiveCamera();
+            if (mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL)) {
+                streamProbes.willShow(mHost);
+                configureClient();
+                startListener();
+                rtspClient.start();
+            }
             waitForSingleTransitionFrame();
             return;
         }
