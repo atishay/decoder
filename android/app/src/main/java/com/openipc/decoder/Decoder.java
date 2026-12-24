@@ -114,6 +114,16 @@ public class Decoder extends Activity
     private Surface mVideoSurface;
     private TextView statusText;
     private TextView singleCameraName;
+    private TextView currentTime;
+    private final Runnable clockTick = new Runnable() {
+        @Override public void run() {
+            if (currentTime != null) {
+                currentTime.setText(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
+                        .format(new Date()));
+                currentTime.postDelayed(this, 1000L);
+            }
+        }
+    };
     private float mDensity;
     private View mClearOverlay;
 
@@ -354,6 +364,8 @@ public class Decoder extends Activity
         mSurface.setKeepScreenOn(true);
         statusText = findViewById(R.id.status_text);
         singleCameraName = findViewById(R.id.single_camera_name);
+        currentTime = findViewById(R.id.current_time);
+        clockTick.run();
         // the layout's monospace is the fallback; the brand's Brass Mono from the assets (#306)
         statusText.setTypeface(Brass.mono(this));
         debugUrls = findViewById(R.id.debug_urls);
@@ -1472,8 +1484,12 @@ public class Decoder extends Activity
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
                 quadSelectFrames[idx] = frame;
-                lr.addView(cell, new LinearLayout.LayoutParams(
-                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+                cell.setBackgroundColor(Color.BLACK);
+                LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                        0, LinearLayout.LayoutParams.MATCH_PARENT, 1);
+                // Two pixels on each side create a thin four-pixel black divider between tiles.
+                cellLp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                lr.addView(cell, cellLp);
             }
         }
         relocateQuadNames();
@@ -1726,6 +1742,7 @@ public class Decoder extends Activity
         fallback.setVisibility(View.VISIBLE);
         fallback.bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
+        bringSelectionFrameToFront(i);
         if (quadStats[i] != null && !showStats) quadStats[i].setVisibility(View.GONE);
     }
 
@@ -1753,6 +1770,7 @@ public class Decoder extends Activity
         showOfflineWatermark(i);
         if (quadStats[i] != null) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
+        bringSelectionFrameToFront(i);
     }
 
     private void showOfflineWatermark(int i) {
@@ -1877,6 +1895,15 @@ public class Decoder extends Activity
         if (i != U_CELL) showOfflineWatermark(i);
         if (quadStats[i] != null) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
+        bringSelectionFrameToFront(i);
+    }
+
+    /** Status/fallback overlays must never cover the active selection border. */
+    private void bringSelectionFrameToFront(int i) {
+        if (i >= 0 && i < quadSelectFrames.length && quadSelectFrames[i] != null
+                && quadSelectFrames[i].getVisibility() == View.VISIBLE) {
+            quadSelectFrames[i].bringToFront();
+        }
     }
 
     private String cameraName(int slot) {
@@ -3761,9 +3788,15 @@ public class Decoder extends Activity
             boolean shown = quadSelected >= 0 && quadSelectFrames[quadSelected] != null
                     && quadSelectFrames[quadSelected].getVisibility() == View.VISIBLE;
             // The first arrow only shows where the selection is; the next ones move it
-            if (shown) quadSelected = RemoteKeys.moveCell(quadSelected, columns, rows,
-                    PAGE_SIZE, keyCode);
-            else ensureQuadSelected();
+            if (shown) {
+                quadSelected = RemoteKeys.moveCell(quadSelected, columns, rows,
+                        PAGE_SIZE, keyCode);
+            } else {
+                // The first arrow is a real move, not merely a request to show camera 1.
+                quadSelected = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ? 1
+                        : keyCode == KeyEvent.KEYCODE_DPAD_DOWN ? Math.min(columns, PAGE_SIZE - 1)
+                        : 0;
+            }
             showQuadSelection(true);
             if (quadSelected != U_CELL && quadCells != null
                     && quadSelected >= 0 && quadSelected < quadCells.length
