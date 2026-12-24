@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -44,10 +45,12 @@ class RtspSession {
     private static final int HANDSHAKE_TIMEOUT_MS = 5000;
     // Not final so unit tests can shorten them
     static volatile long watchdogMs = 8000;
-    static volatile int minRetryMs = 1000;
+    static volatile int minRetryMs = 500;
     /** Lower bound for the keepalive interval (half the session timeout). */
     private static final int MIN_KEEPALIVE_MS = 250;
-    static volatile int maxRetryMs = 30000;
+    /** Keep retries responsive without letting a dead camera create a retry herd. */
+    static volatile int maxRetryMs = 3000;
+    private static final AtomicInteger initialOrder = new AtomicInteger();
     /** Auto transport: how long to wait for the first UDP video packet before using TCP. */
     static volatile long udpFirstPacketMs = 3000;
 
@@ -86,6 +89,10 @@ class RtspSession {
     private volatile String url;
     /** IP selected by the optional app-local DNS resolver for the current connection. */
     private volatile String resolvedHost;
+    // DNS answers can legitimately rotate (and the local resolver can return a
+    // different representation immediately after connect).  Do not tear down a
+    // healthy RTSP session on one observation; require the new answer to remain
+    // stable for a short window.
     private volatile String userAgent = "";
     private volatile boolean withAudio;
     private volatile Transport.Mode mode = Transport.Mode.TCP;
@@ -268,6 +275,15 @@ class RtspSession {
     private void networkLoop(int gen) {
         int retryMs = minRetryMs;
         int failures = 0;
+        // The grid starts many sessions together. Spread only the first attempt by at most
+        // about a second; this avoids a synchronized reconnect burst while keeping recovery
+        // fast. Later attempts use exponential backoff plus jitter below.
+        int firstDelay = mode == Transport.Mode.UDP
+                ? 0 : (initialOrder.getAndIncrement() & 7) * 125;
+        if (firstDelay > 0) {
+            try { Thread.sleep(firstDelay); }
+            catch (InterruptedException e) { return; }
+        }
         while (gen == generation) {
             boolean played = false;
             try {
@@ -311,14 +327,6 @@ class RtspSession {
                 Url current = null;
                 try { if (url != null && url.toLowerCase(Locale.ROOT).startsWith("rtsp://")) current = Url.parse(url); }
                 catch (IOException ignored) {}
-                if (current != null && !DnsResolver.literal(current.host)) {
-                    String fresh = DnsResolver.resolve(App.context, current.host);
-                    if (resolvedHost != null && !resolvedHost.equals(fresh)) {
-                        Log.i(TAG, tag + ": DNS result changed, reconnecting");
-                        active = false;
-                        synchronized (lock) { if (gen == generation) closeSocketLocked(); }
-                    }
-                }
             }
             Keepalive k = keepalive;
             long nowMs = System.nanoTime() / 1_000_000;

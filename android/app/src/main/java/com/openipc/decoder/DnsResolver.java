@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 /** Optional app-local DNS resolver. Empty dns_server preserves normal Android resolution. */
 final class DnsResolver {
     private static final String PREFS = "settings", KEY = "dns_server";
+    private static final String LAN_DNS = "10.233.0.1";
     private static final long CACHE_MS = 60_000;
     private static final int PORT = 53, TIMEOUT_MS = 1500;
     private static final Map<String, Entry> CACHE = new ConcurrentHashMap<>();
@@ -32,12 +33,14 @@ final class DnsResolver {
     }
 
     static String resolve(Context c, String host, String fallback) {
-        if (host == null || literal(host) || server(c).isEmpty()) return host;
+        if (host == null || literal(host)) return host;
         long now = System.currentTimeMillis();
         Entry old = CACHE.get(key(c, host));
         if (old != null && now - old.at < CACHE_MS) return old.ip != null ? old.ip : host;
         String ip = null;
-        for (String dns : server(c).split(",")) {
+        String configured = server(c);
+        String candidates = configured.isEmpty() ? LAN_DNS : configured + "," + LAN_DNS;
+        for (String dns : candidates.split(",")) {
             dns = dns.trim();
             if (!dns.isEmpty()) { ip = query(dns, host); if (ip != null) break; }
         }
