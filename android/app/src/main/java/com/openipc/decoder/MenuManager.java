@@ -580,7 +580,7 @@ class MenuManager {
     void showUrlEditor(int mActive, String[] mHosts, Transport.Mode[] mTransports,
             int[] mRotates, boolean[] mMirrors, boolean startOnBoot) {
         AlertDialog.Builder builder = Brass.dialog(activity);
-        builder.setTitle("Camera " + (mActive + 1) + " URL");
+        builder.setTitle("Camera " + (mActive + 1));
 
         final EditText input = new EditText(activity);
         input.setText(mHosts[mActive]);
@@ -636,6 +636,13 @@ class MenuManager {
         boot.setText("Start on boot");
         boot.setChecked(startOnBoot);
         content.addView(boot);
+        // Keep the TV editor focused on what to watch. Transport, rotation,
+        // mirroring, and boot policy are intentionally managed from the LAN
+        // WebUI, where they can be edited precisely with a keyboard.
+        transport.setVisibility(View.GONE);
+        turnRow.setVisibility(View.GONE);
+        mirror.setVisibility(View.GONE);
+        boot.setVisibility(View.GONE);
         // A phone in landscape with the keyboard up is too short for all rows: they scroll
         // (Qodo on #256)
         ScrollView scroll = new ScrollView(activity);
