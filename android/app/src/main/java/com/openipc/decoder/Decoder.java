@@ -120,6 +120,7 @@ public class Decoder extends Activity
             if (currentTime != null) {
                 currentTime.setText(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
                         .format(new Date()));
+                currentTime.bringToFront();
                 currentTime.postDelayed(this, 1000L);
             }
         }
@@ -567,7 +568,7 @@ public class Decoder extends Activity
         for (int i = 0; i < quadStats.length; i++) {
             QuadCell c = cells != null ? cells[i] : null;
             if (quadStats[i] == null || c == null) continue;
-            quadStats[i].setVisibility(showStats ? View.VISIBLE : View.GONE);
+            quadStats[i].setVisibility(showStats && !quadEnabled ? View.VISIBLE : View.GONE);
         }
         // The report is on the same item (#207): said where it is seen
         Toast.makeText(this, showStats ? "Debug text on \u00b7 hold Debug to save a report"
@@ -1711,8 +1712,8 @@ public class Decoder extends Activity
                 showQuadOfflineOverlayNow(i);
                 if (quadStats[i] != null) {
                     quadStats[i].setText("OFFLINE");
-                    quadStats[i].setVisibility(View.VISIBLE);
-                    quadStats[i].bringToFront();
+                    quadStats[i].setVisibility(showStats && !quadEnabled ? View.VISIBLE : View.GONE);
+                    if (showStats && !quadEnabled) quadStats[i].bringToFront();
                 }
             }, QUAD_OFFLINE_GRACE_MS);
             return;
@@ -1743,7 +1744,9 @@ public class Decoder extends Activity
         fallback.bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
         bringSelectionFrameToFront(i);
-        if (quadStats[i] != null && !showStats) quadStats[i].setVisibility(View.GONE);
+        if (quadStats[i] != null) {
+            quadStats[i].setVisibility(showStats && !quadEnabled ? View.VISIBLE : View.GONE);
+        }
     }
 
     /** Add the dim/status layer only after the loss grace period has elapsed. */
@@ -1768,7 +1771,7 @@ public class Decoder extends Activity
         overlay.setVisibility(View.VISIBLE);
         overlay.bringToFront();
         showOfflineWatermark(i);
-        if (quadStats[i] != null) quadStats[i].bringToFront();
+        if (quadStats[i] != null && showStats && !quadEnabled) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
         bringSelectionFrameToFront(i);
     }
@@ -1893,7 +1896,7 @@ public class Decoder extends Activity
         overlay.bringToFront();
         // A black/unrendered tile must still identify its state; never leave a blank box.
         if (i != U_CELL) showOfflineWatermark(i);
-        if (quadStats[i] != null) quadStats[i].bringToFront();
+        if (quadStats[i] != null && showStats && !quadEnabled) quadStats[i].bringToFront();
         if (quadNames[i] != null) quadNames[i].bringToFront();
         bringSelectionFrameToFront(i);
     }
@@ -1950,7 +1953,7 @@ public class Decoder extends Activity
                     }
                 }
                 // The corner text of every cell, or of none: menu D (#92)
-                v.setVisibility(showStats ? View.VISIBLE : View.GONE);
+                v.setVisibility(showStats && !quadEnabled ? View.VISIBLE : View.GONE);
                 if (log) Log.i(TAG, "Quad-" + i + ": " + line);
             }
             // Not only on debug requests: a push that starts ends the checks within a second
