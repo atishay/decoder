@@ -189,6 +189,7 @@ public class Decoder extends Activity
     private int gridAutoRotateSeconds;
     /** Gap around every grid tile, in density-independent pixels. */
     private int gridPaddingDp;
+    private String gridLayout = "auto";
     private int mActive;
     private volatile String mHost;
     private String mVersion;
@@ -752,6 +753,9 @@ public class Decoder extends Activity
         gridAutoRotateSeconds = pref.getInt("grid_auto_rotate_seconds", 30);
         if (gridAutoRotateSeconds < 5 || gridAutoRotateSeconds > 3600) gridAutoRotateSeconds = 30;
         gridAutoRotate = gridAutoRotateSeconds > 0;
+        gridLayout = pref.getString("grid_layout", "auto");
+        if (!(gridLayout.equals("auto") || gridLayout.equals("4x2")
+                || gridLayout.equals("3x2") || gridLayout.equals("3x3"))) gridLayout = "auto";
         // Increase the legacy default so existing installations are not left with clipped tiles.
         gridPaddingDp = Math.max(12, pref.getInt("grid_padding_dp", 12));
         if (pref.getInt("grid_padding_dp", 12) < 12) {
@@ -845,6 +849,7 @@ public class Decoder extends Activity
         grid.put("page", gridPage + 1);
         grid.put("auto_rotate_seconds", gridAutoRotateSeconds);
         grid.put("padding_dp", gridPaddingDp);
+        grid.put("layout", gridLayout);
         root.put("grid", grid);
         List<Object> cameras = new ArrayList<>();
         for (int i = 0; i < MAX_CAMERA_COUNT; i++) {
@@ -895,13 +900,19 @@ public class Decoder extends Activity
             int page = numberField(grid.get("page"), gridPage + 1);
             int rotate = numberField(grid.get("auto_rotate_seconds"), gridAutoRotateSeconds);
             int padding = numberField(grid.get("padding_dp"), gridPaddingDp);
+            Object layoutValue = grid.get("layout");
+            String layout = layoutValue == null ? gridLayout : String.valueOf(layoutValue);
+            if (!(layout.equals("auto") || layout.equals("4x2")
+                    || layout.equals("3x2") || layout.equals("3x3")))
+                return "grid.layout must be auto, 4x2, 3x2, or 3x3";
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
             if (padding < 0 || padding > 40) return "grid.padding_dp must be 0..40";
             gridPage = page - 1; gridAutoRotateSeconds = rotate; gridAutoRotate = rotate > 0;
             gridPaddingDp = padding;
+            gridLayout = layout;
             e.putInt("grid_page", gridPage).putInt("grid_auto_rotate_seconds", gridAutoRotateSeconds)
-                    .putInt("grid_padding_dp", gridPaddingDp);
+                    .putInt("grid_padding_dp", gridPaddingDp).putString("grid_layout", gridLayout);
         }
         int i = 0;
         for (Object item : (List<?>) value) {
@@ -1265,9 +1276,11 @@ public class Decoder extends Activity
         // PAGE_SIZE is the active decoder budget. With two rotating pages of eight,
         // the grid must create exactly 8 camera cells; creating the old 14-cell layout
         // overruns quadViews/quadCells and crashes at the ninth cell.
-        int[] rowCounts = size == 1 ? new int[]{1} : (PAGE_SIZE <= 8 ? new int[]{4, 4}
-                : (configured <= 14 && size == 4 ? new int[]{4, 4, 3, 3}
-                : new int[]{4, 4, 4, 4}));
+        int[] rowCounts;
+        if (size == 1) rowCounts = new int[]{1};
+        else if ("3x2".equals(gridLayout)) rowCounts = new int[]{3, 3};
+        else if ("3x3".equals(gridLayout)) rowCounts = new int[]{3, 3, 3};
+        else rowCounts = new int[]{4, 4};
         int cameraIndex = 0;
         for (int row = 0; row < rowCounts.length; row++) {
             LinearLayout lr = new LinearLayout(this);
