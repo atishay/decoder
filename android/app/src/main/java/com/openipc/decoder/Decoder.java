@@ -503,10 +503,14 @@ public class Decoder extends Activity
             // Start only the resolved camera. Do not call startStreams(): it reloads
             // the whole grid and can leave the previous single frame (often Yard) on
             // screen while the selected camera is never opened.
-            applyActiveCamera();
+            mHost = mHosts[slot];
+            if (singleCameraName != null) singleCameraName.setText(cameraName(slot));
             if (mHost != null && !mHost.isEmpty() && !mHost.equals(DEFAULT_URL)) {
                 streamProbes.willShow(mHost);
-                configureClient();
+                rtspClient.configure(mHost, mUserAgent, mTransports[slot], mFallbackIps[slot]);
+                rtspClient.setSlotTurn(mRotates[slot]);
+                rtspClient.setSlotMirror(mMirrors[slot]);
+                singleTransitionStartedMs = SystemClock.elapsedRealtime();
                 startListener();
                 rtspClient.start();
             }
@@ -1298,9 +1302,12 @@ public class Decoder extends Activity
     /** Replace the retained grid cover only after the selected single view has rendered. */
     private void waitForSingleTransitionFrame() {
         final long deadline = SystemClock.uptimeMillis() + 6000L;
+        final long transitionStarted = singleTransitionStartedMs;
         final Runnable[] check = new Runnable[1];
         check[0] = () -> {
-            if (singleRenderedWithin(250) || SystemClock.uptimeMillis() >= deadline) {
+            boolean newVideo = videoDecoder.lastRenderedMs() >= transitionStarted;
+            boolean newJpeg = lastJpegFrameMs >= transitionStarted;
+            if (newVideo || newJpeg || SystemClock.uptimeMillis() >= deadline) {
                 quadContainer.setVisibility(View.GONE);
                 removeClearOverlay();
                 return;
@@ -1309,6 +1316,8 @@ public class Decoder extends Activity
         };
         quadContainer.post(check[0]);
     }
+
+    private long singleTransitionStartedMs;
 
     /** Switches the eight-slot page without changing single-view/direct VIEW behavior. */
     private void switchGridPage(int page) {
@@ -1739,7 +1748,10 @@ public class Decoder extends Activity
             showOfflineWatermark(i);
             View mark = ((FrameLayout) quadViews[i].getParent())
                     .findViewWithTag("quad_offline_watermark_" + i);
-            if (mark instanceof TextView) ((TextView) mark).setText("CONNECTING");
+            if (mark instanceof TextView) {
+                QuadCell cell = quadCells != null && i < quadCells.length ? quadCells[i] : null;
+                ((TextView) mark).setText(cell != null ? cell.offlineLabel() : "CONNECTING");
+            }
         }
     }
 
@@ -1958,6 +1970,10 @@ public class Decoder extends Activity
                         && SystemClock.elapsedRealtime() - quadOfflineSinceMs[i]
                         >= QUAD_OFFLINE_GRACE_MS) {
                     showQuadOverlay(i);
+                    if (quadStats[i] != null) {
+                        quadStats[i].setText(c.offlineLabel());
+                        quadStats[i].setVisibility(View.GONE);
+                    }
                 }
                 if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]) {
                     if (c.isConnected()) {
@@ -1966,6 +1982,10 @@ public class Decoder extends Activity
                         removeQuadOverlay(i);
                     } else {
                         showQuadOverlay(i);
+                        if (quadStats[i] != null) {
+                            quadStats[i].setText(c.offlineLabel());
+                            quadStats[i].setVisibility(View.GONE);
+                        }
                     }
                 }
                 // The corner text of every cell, or of none: menu D (#92)
@@ -3912,14 +3932,20 @@ public class Decoder extends Activity
 
     private String selectedCameraKey(int cell) {
         if (cell < 0 || cell == U_CELL) return null;
+        // Read the identity from the tile actually on screen. The visible page can
+        // rotate independently of gridPage while a selection is being made.
+        if (cell < quadNames.length && quadNames[cell] != null) {
+            CharSequence shown = quadNames[cell].getText();
+            if (shown != null && shown.length() > 0) return shown.toString();
+        }
         int slot = gridPage * PAGE_SIZE + cell;
-        return slot >= 0 && slot < CAM_COUNT ? mHosts[slot] : null;
+        return slot >= 0 && slot < CAM_COUNT ? cameraName(slot) : null;
     }
 
     private int resolveSelectedCameraSlot() {
         if (quadSelectedKey != null) {
             for (int i = 0; i < CAM_COUNT; i++) {
-                if (mEnabled[i] && quadSelectedKey.equals(mHosts[i])) return i;
+                if (mEnabled[i] && quadSelectedKey.equals(cameraName(i))) return i;
             }
         }
         int slot = gridPage * PAGE_SIZE + quadSelected;
