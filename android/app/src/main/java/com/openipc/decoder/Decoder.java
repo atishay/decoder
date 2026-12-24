@@ -1284,8 +1284,15 @@ public class Decoder extends Activity
                 quadViews[idx] = new SurfaceView(this);
                 quadViews[idx].setOnClickListener(cv -> {
                     if (!touchTapOrKey()) return;
-                    menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive, mVersion,
-                            BuildConfig.GIT_HASH, mHosts);
+                    if (idx != U_CELL) {
+                        int slot = gridPage * PAGE_SIZE + idx;
+                        if (slot >= 0 && slot < CAM_COUNT && mEnabled[slot]) {
+                            onSwitchCamera(slot);
+                            return;
+                        }
+                    }
+                    menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
+                            mVersion, BuildConfig.GIT_HASH, mHosts);
                 });
                 // Each cell is a FrameLayout so overlays can be stacked on the video
                 FrameLayout cell = new FrameLayout(this);
