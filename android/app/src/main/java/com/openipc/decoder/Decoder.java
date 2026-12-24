@@ -501,8 +501,16 @@ public class Decoder extends Activity
             // The grid selection is page-local; mActive is now the selected global
             // slot. Let the quad-audio worker finish shutting down before starting
             // the single stream; starting both in the same turn can crash native audio.
-            quadContainer.postDelayed(this::startStreams, 150L);
-            waitForSingleTransitionFrame();
+            final int selectedSlot = slot;
+            quadContainer.postDelayed(() -> {
+                // A later OK press supersedes this transition; never reopen an older
+                // camera after the user has selected another tile.
+                if (mActive != selectedSlot || quadEnabled) return;
+                startStreams();
+                // Do not reveal the single surface until this selected stream has
+                // actually produced a frame; an old grid frame must not win the race.
+                waitForSingleTransitionFrame();
+            }, 150L);
             return;
         }
         mActive = slot;
@@ -1636,7 +1644,14 @@ public class Decoder extends Activity
         quadAudioExecutor = Executors.newSingleThreadExecutor(r -> new Thread(r, "quad-audio"));
         quadAudioExecutor.execute(() -> {
             while (gen == quadAudioGen && !Thread.currentThread().isInterrupted()) {
-                audioManager.playPcmFrame();
+                try {
+                    audioManager.playPcmFrame();
+                } catch (Throwable t) {
+                    // Audio is optional; never let a native audio failure terminate
+                    // the decoder process or take the video grid down with it.
+                    Log.e(TAG, "Quad audio worker stopped", t);
+                    break;
+                }
             }
         });
     }
