@@ -59,9 +59,6 @@ final class ConfigServer {
             if (first.length < 2) { reply(s, 400, "Bad request\n", "text/plain"); return; }
             String path = first[1].split("\\?", 2)[0]; int len = headerInt(head, "Content-Length");
             boolean apkUpdate = "POST".equals(first[0]) && "/update.apk".equals(path);
-            if (apkUpdate && !ApkUpdateManager.authorized(App.context, headerValue(head, "X-Update-Token"))) {
-                reply(s, 401, "update token required\n", "text/plain"); return;
-            }
             int limit = apkUpdate ? ApkUpdateManager.maxBytes() : MAX_BODY;
             if (len < 0 || len > limit) { reply(s, 413, "Body too large\n", "text/plain"); return; }
             byte[] body = readFully(in, len);

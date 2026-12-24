@@ -19,6 +19,12 @@ public final class UpdateInstallReceiver extends BroadcastReceiver {
                 catch (RuntimeException e) { Log.w("OpenIPCDecoder", "Cannot show APK confirmation", e); }
             }
         }
+        if (status == PackageInstaller.STATUS_SUCCESS) {
+            Intent open = new Intent(context, Decoder.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            try { context.startActivity(open); }
+            catch (RuntimeException e) { Log.w("OpenIPCDecoder", "Cannot relaunch decoder", e); }
+        }
         Log.i("OpenIPCDecoder", "APK update result: " + status + (message == null ? "" : " " + message));
     }
 }
