@@ -499,8 +499,9 @@ public class Decoder extends Activity
             stopQuadForTransition();
             saveSettings();
             // The grid selection is page-local; mActive is now the selected global
-            // slot. Start that slot explicitly before waiting for its first frame.
-            startStreams();
+            // slot. Let the quad-audio worker finish shutting down before starting
+            // the single stream; starting both in the same turn can crash native audio.
+            quadContainer.postDelayed(this::startStreams, 150L);
             waitForSingleTransitionFrame();
             return;
         }
