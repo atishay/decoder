@@ -23,7 +23,7 @@ final class RemoteKeys {
     /** One press of an arrow moves the zoomed picture by this share of the fitted view. */
     static final float PAN_STEP = 0.1f;
     /** The selection frame in multi-view goes away after this long without a key. */
-    static final long SELECTION_SHOWN_MS = 4000;
+    static final long SELECTION_SHOWN_MS = 30_000;
 
     /** +1 for a key that zooms in, -1 for one that zooms out, 0 for any other. */
     static int zoomDirection(int keyCode) {

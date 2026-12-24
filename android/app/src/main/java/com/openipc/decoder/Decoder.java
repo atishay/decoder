@@ -1234,6 +1234,7 @@ public class Decoder extends Activity
     }
 
     private void stopQuad() {
+        if (singleCameraName != null) singleCameraName.setVisibility(View.VISIBLE);
         quadContainer.removeCallbacks(quadStatsTick);
         stopQuadAudio();
         quadEnabled = false;
@@ -1254,6 +1255,7 @@ public class Decoder extends Activity
 
     /** Stop grid decoders but retain their last rendered frame as a transition cover. */
     private void stopQuadForTransition() {
+        if (singleCameraName != null) singleCameraName.setVisibility(View.VISIBLE);
         quadContainer.removeCallbacks(quadStatsTick);
         stopQuadAudio();
         quadEnabled = false;
@@ -1286,6 +1288,7 @@ public class Decoder extends Activity
     /** Switches the eight-slot page without changing single-view/direct VIEW behavior. */
     private void switchGridPage(int page) {
         if (!quadEnabled || udpViewShown) return;
+        quadSelected = -1;
         gridPage = page <= 0 ? 0 : 1;
         getSharedPreferences("settings", MODE_PRIVATE).edit().putInt("grid_page", gridPage).apply();
         if (quadCells != null) for (QuadCell cell : quadCells) if (cell != null) cell.stop();
@@ -3762,6 +3765,13 @@ public class Decoder extends Activity
                     PAGE_SIZE, keyCode);
             else ensureQuadSelected();
             showQuadSelection(true);
+            if (quadSelected != U_CELL && quadCells != null
+                    && quadSelected >= 0 && quadSelected < quadCells.length
+                    && quadCells[quadSelected] != null) {
+                // Audio follows the highlighted camera, just like the zoomed single view.
+                quadAudio = quadSelected;
+                applyQuadAudio();
+            }
             return true;
         }
         return false;
@@ -3834,6 +3844,7 @@ public class Decoder extends Activity
     /** The frame on the selected cell for a while, or on none. */
     private void showQuadSelection(boolean show) {
         quadContainer.removeCallbacks(hideQuadSelection);
+        if (show) quadContainer.removeCallbacks(gridPageTick);
         for (int i = 0; i < CELL_COUNT; i++) {
             View f = quadSelectFrames[i];
             if (f == null) continue;
@@ -3844,6 +3855,7 @@ public class Decoder extends Activity
             if (on) f.bringToFront();
         }
         if (show) quadContainer.postDelayed(hideQuadSelection, RemoteKeys.SELECTION_SHOWN_MS);
+        else scheduleGridPageRotation();
     }
 
     /** Zoom of the single view by a factor, about the centre of the screen (#263). */
