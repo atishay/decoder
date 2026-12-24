@@ -13,12 +13,15 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.util.Log;
+import android.app.ActivityManager.RunningTaskInfo;
 
 /** Restarts the live-view activity after an unexpected main-process crash. */
 public final class WatchdogService extends Service {
     private static final String CHANNEL = "watchdog";
     private static final int NOTIFICATION_ID = 0x5744;
     private static final long CHECK_MS = 5000;
+    /** Process visibility can briefly disappear while SurfaceFlinger changes activity state. */
+    private static final int MISSING_CHECKS_REQUIRED = 4;
     private final Handler handler = new Handler();
     private int missingChecks;
     private long backgroundSinceMs;
@@ -38,20 +41,34 @@ public final class WatchdogService extends Service {
         @Override public void run() {
             if (!BootReceiver.enabled(WatchdogService.this)
                     && !BootReceiver.forceForeground(WatchdogService.this)) { stopSelf(); return; }
-            boolean missing = !mainProcessAlive();
-            boolean background = BootReceiver.forceForeground(WatchdogService.this) && !Decoder.sShown;
+            boolean processAlive = mainProcessAlive();
+            // Do not treat the short gap between onPause/onResume (or a SurfaceView
+            // transition) as a crashed process.  Starting Decoder here tears down every
+            // MediaCodec/SurfaceView at once and appears to the user as a synchronized
+            // camera blackout.
+            boolean missing = !processAlive && !Decoder.openOrOpening();
+            boolean background = BootReceiver.forceForeground(WatchdogService.this)
+                    && !Decoder.sShown && !decoderIsTop();
             if (!background) backgroundSinceMs = 0;
             else if (backgroundSinceMs == 0) backgroundSinceMs = android.os.SystemClock.elapsedRealtime();
             int delay = BootReceiver.foregroundDelaySeconds(WatchdogService.this);
-            boolean reclaim = background && (delay == 0
-                    || android.os.SystemClock.elapsedRealtime() - backgroundSinceMs >= delay * 1000L);
+            // Never recycle a live decoder process just because sShown is briefly false.
+            // Restarting the activity disconnects every SurfaceView/MediaCodec at once and
+            // produces the synchronized blackout seen on this Rockchip firmware. A genuine
+            // process death is still handled by the missing-process path above.
+            boolean reclaim = false;
             if (!getSharedPreferences("settings", MODE_PRIVATE).getBoolean("watchdog_suppressed", false)
                     && (missing || reclaim)) {
-                if (++missingChecks >= 2) {
+                if (++missingChecks >= MISSING_CHECKS_REQUIRED) {
                     missingChecks = 0;
                     Intent open = new Intent(WatchdogService.this, Decoder.class)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    try { startActivity(open); Log.w("OpenIPCDecoder", "Watchdog restarted live view"); }
+                    try {
+                        startActivity(open);
+                        Log.w("OpenIPCDecoder", "Watchdog restarted live view: processAlive="
+                                + processAlive + " opening=" + Decoder.sOpening
+                                + " shown=" + Decoder.sShown + " reclaim=" + reclaim);
+                    }
                     catch (RuntimeException e) { Log.w("OpenIPCDecoder", "Watchdog restart blocked: " + e.getMessage()); }
                 }
             } else missingChecks = 0;
@@ -82,6 +99,20 @@ public final class WatchdogService extends Service {
         for (ActivityManager.RunningAppProcessInfo p : am.getRunningAppProcesses())
             if (getPackageName().equals(p.processName)) return true;
         return false;
+    }
+
+    /** sShown briefly becomes false during SurfaceView/activity transitions. */
+    @SuppressWarnings("deprecation")
+    private boolean decoderIsTop() {
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        try {
+            java.util.List<RunningTaskInfo> tasks = am.getRunningTasks(1);
+            if (tasks == null || tasks.isEmpty() || tasks.get(0).topActivity == null) return false;
+            return getPackageName().equals(tasks.get(0).topActivity.getPackageName());
+        } catch (RuntimeException e) {
+            Log.w("OpenIPCDecoder", "Watchdog could not inspect top activity: " + e.getMessage());
+            return false;
+        }
     }
 
     @Override public void onDestroy() { handler.removeCallbacksAndMessages(null); super.onDestroy(); }

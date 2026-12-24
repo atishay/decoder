@@ -38,7 +38,7 @@ final class DecodePlanner {
     /** Quiet time after which a load counts as proven and a promotion beyond capacity is tried. */
     static final long PROBE_QUIET_MS = 30_000;
     /** Longest wait between probes: it doubles after every failure. */
-    static final long PROBE_MAX_WAIT_MS = 10 * 60_000;
+    static final long PROBE_MAX_WAIT_MS = 60_000;
     /** Promotions stay this far below a load that failed: the load estimates are noisy. */
     static final double FAILED_MARGIN = 0.9;
     /**
@@ -46,7 +46,7 @@ final class DecodePlanner {
      * tried once more: it may have been a fluke. Not from the last lossy sample, which key-frame
      * cells reset now and then (#189).
      */
-    static final long FAILED_RETRY_MS = 60 * 60_000;
+    static final long FAILED_RETRY_MS = 30_000;
     /**
      * After the grid starts, every decoder starts at once and all of them lose frames for a
      * second or two: no decision on losses that early (#148). Set by the app; 0 in tests.

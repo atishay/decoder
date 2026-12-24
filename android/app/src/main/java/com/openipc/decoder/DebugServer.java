@@ -42,6 +42,8 @@ import java.util.concurrent.TimeUnit;
  * decoding. Logins and passwords never leave the device (redacted like the log, #55).
  */
 final class DebugServer {
+    /** ConfigServer owns the single LAN socket; this object supplies the debug routes. */
+    private static final boolean EMBEDDED_IN_CONFIG_SERVER = true;
     private static final String TAG = "OpenIPCDecoder";
     /** Lines of the app's log served by /log. */
     static final int LOG_LINES = 500;
@@ -75,6 +77,8 @@ final class DebugServer {
 
         /** Raw bytes of the single view's jieli:// slot (#187), or null. */
         default byte[] jieliRaw(String which) { return null; }
+        /** Execute a named LAN remote-control action on the UI thread. */
+        default boolean control(String action) { return false; }
     }
 
     private static DebugServer instance;
@@ -122,9 +126,11 @@ final class DebugServer {
         if (instance == null) {
             instance = new DebugServer();
             instance.log.startReader();
-            Thread t = new Thread(instance::acceptLoop, "debug-http-accept");
-            t.setDaemon(true);
-            t.start();
+            if (!EMBEDDED_IN_CONFIG_SERVER) {
+                Thread t = new Thread(instance::acceptLoop, "debug-http-accept");
+                t.setDaemon(true);
+                t.start();
+            }
         }
         return instance;
     }
@@ -144,6 +150,15 @@ final class DebugServer {
     }
 
     String state() { return state; }
+
+    /** Redacted live log for the LAN config server bridge. */
+    String logText() { return log.text(); }
+
+    /** Redacted live stats for the LAN config server bridge. */
+    String statsJson() { return toJson(snapshot(), true); }
+
+    /** Current composed screen preview for the LAN config server bridge. */
+    byte[] previewJpeg() { return snapshotJpeg(true); }
 
     /** The port the page is on: the one listened on, else the one asked for; 0 when off. */
     int port() {
@@ -357,6 +372,13 @@ final class DebugServer {
             case "/stats.json":
                 reply(out, 200, "application/json; charset=utf-8", toJson(snapshot(), true));
                 break;
+            case "/control":
+                String action = queryValue(query, "action");
+                Source controlSrc = source;
+                boolean ok = action != null && controlSrc != null && controlSrc.control(action);
+                reply(out, ok ? 200 : 400, "application/json; charset=utf-8",
+                        (ok ? "{\"ok\":true}" : "{\"ok\":false,\"error\":\"unknown action\"}"));
+                break;
             case "/snapshot.jpg":
                 byte[] jpeg = snapshotJpeg(!("&" + query + "&").contains("&labels=0&"));
                 if (jpeg != null) reply(out, 200, "image/jpeg", jpeg);
@@ -402,6 +424,14 @@ final class DebugServer {
                     reply(out, 404, "text/plain", "Not found\n");
                 }
         }
+    }
+
+    private static String queryValue(String query, String wanted) {
+        for (String part : query.split("&")) {
+            String[] kv = part.split("=", 2);
+            if (kv.length == 2 && wanted.equals(kv[0])) return kv[1];
+        }
+        return null;
     }
 
     // ====================== Fonts (#304) ======================
@@ -952,7 +982,15 @@ final class DebugServer {
             + "<button value=\"1\">On</button><button value=\"0\">Off</button></span></span>"
             + "<span class=\"g\"><span class=\"lab\">Snapshot</span><span class=\"seg\" id=\"every\">"
             + "<button value=\"3\">3 s</button><button value=\"5\">5 s</button>"
-            + "<button value=\"10\">10 s</button></span></span></nav></div>"
+            + "<button value=\"10\">10 s</button></span></span>"
+            + "<details class=\"remote\"><summary>Remote</summary><div class=\"seg\">"
+            + "<button onclick=\"ctl('back')\">Back</button><button onclick=\"ctl('settings')\">Settings</button>"
+            + "<button onclick=\"ctl('grid')\">Grid</button><button onclick=\"ctl('page_up')\">◀ Page</button>"
+            + "<button onclick=\"ctl('page_down')\">Page ▶</button><button onclick=\"ctl('screenshot')\">Screenshot</button>"
+            + "<button onclick=\"ctl('restream')\">Force restream</button><button onclick=\"ctl('decoder_restart')\">Restart decoder</button>"
+            + "</div><div class=\"seg\"><button onclick=\"ctl('up')\">▲</button><button onclick=\"ctl('left')\">◀</button>"
+            + "<button onclick=\"ctl('ok')\">OK</button><button onclick=\"ctl('right')\">▶</button>"
+            + "<button onclick=\"ctl('down')\">▼</button></div></details></nav></div>"
             // the board (#286): a row with a lamp for the app, the cameras, the screen, camex
             + "<div class=\"board\" id=\"board\"></div>"
             + "<div hidden><span id=\"dot\"></span><span id=\"ver\"></span><span id=\"clock\">"
@@ -1065,6 +1103,8 @@ final class DebugServer {
             + "$('cells').style.gridTemplateRows='repeat('+side+',1fr)';"
             + "$('cells').innerHTML=list.map(cell).join('');$('list').innerHTML=list.map(row).joi"
             + "n('')}"
+            + "function ctl(a){fetch('/control?action='+encodeURIComponent(a),{cache:'no-store'}).then(function(r){"
+            + "if(!r.ok)throw Error('control failed');return r.json()}).catch(function(e){$('err').textContent=e})}"
             + "function tick(){fetch('/stats.json',{cache:'no-store'}).then(function(r){return"
             + " r.json()}).then(function(s){render(s)})"
             + ".catch(function(e){$('err').textContent='offline';$('dot').className='dot bad';board(null)}"

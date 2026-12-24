@@ -10,12 +10,12 @@ package com.openipc.decoder;
 import android.content.Context;
 
 /**
- * The port {@link DebugServer} asks for: 8085 unless Network sets another. When it is taken
+ * The unified web port: 8081 unless Network sets another. When it is taken
  * (another of our apps on the device serves its page there), the server takes the next free
  * one of {@link #TRIES}, and the camex tunnel is told the port it really got.
  */
 final class WebPort {
-    static final int DEFAULT = 8085;
+    static final int DEFAULT = 8081;
     /** The set port and the ports after it that are tried: 8085 to 8094 by default. */
     static final int TRIES = 10;
     /** No privileged ports: an app cannot open them. */

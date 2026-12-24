@@ -54,9 +54,10 @@ final class Brass {
     static final String SERIF_FILE = "BrassSerif-Bold.ttf";
     static final String MONO_FILE = "BrassMono-Regular.ttf";
     static final String MONO_BOLD_FILE = "BrassMono-Bold.ttf";
+    static final String DIGITAL_FILE = "Digital-7-Mono.ttf";
 
     // read once per process; null until the first view asks
-    private static Typeface serif, mono, monoBold;
+    private static Typeface serif, mono, monoBold, digital;
 
     /**
      * The three faces, read from the assets once. A face whose asset does not open stays the
@@ -67,6 +68,7 @@ final class Brass {
         android.content.res.AssetManager a = c.getApplicationContext().getAssets();
         mono = font(a, MONO_FILE, Typeface.MONOSPACE);
         monoBold = font(a, MONO_BOLD_FILE, Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        digital = font(a, DIGITAL_FILE, Typeface.MONOSPACE);
         serif = font(a, SERIF_FILE, Typeface.SERIF);
     }
 
@@ -95,6 +97,11 @@ final class Brass {
         return monoBold;
     }
 
+    static Typeface digital(Context c) {
+        loadFonts(c);
+        return digital;
+    }
+
     /** Brass Mono, or Brass Mono Bold for a view that was bold. */
     private static Typeface monoFor(Context c, TextView t) {
         Typeface f = t.getTypeface();
@@ -110,6 +117,24 @@ final class Brass {
 
         MonoSpan(Context c) {
             face = mono(c);
+        }
+
+        @Override
+        public void updateMeasureState(android.text.TextPaint p) {
+            p.setTypeface(face);
+        }
+
+        @Override
+        public void updateDrawState(android.text.TextPaint p) {
+            p.setTypeface(face);
+        }
+    }
+
+    static final class DigitalSpan extends android.text.style.MetricAffectingSpan {
+        private final Typeface face;
+
+        DigitalSpan(Context c) {
+            face = digital(c);
         }
 
         @Override

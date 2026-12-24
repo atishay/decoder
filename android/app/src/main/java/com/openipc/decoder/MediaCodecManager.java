@@ -137,6 +137,8 @@ class MediaCodecManager {
         long last = lastFrameMs;
         return last > 0 && nowMs() - last <= ms;
     }
+    /** Monotonic time of the last frame actually rendered, or 0 if none. */
+    long lastRenderedMs() { return lastFrameMs; }
     int inputDropped() { return inputDropped; }
     int outWidth() { return outWidth; }
     int outHeight() { return outHeight; }

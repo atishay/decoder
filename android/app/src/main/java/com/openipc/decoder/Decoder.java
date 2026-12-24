@@ -157,8 +157,8 @@ public class Decoder extends Activity
     static final int CAM_COUNT = 16;
     // Keep the active decoder set small on low-end Android TV hardware. Two pages of
     // eight cameras avoid starving the codec when all cameras are otherwise reachable.
-    static final int PAGE_SIZE = 8;
-    static final int MAX_CAMERA_COUNT = 16;
+    static final int PAGE_SIZE = 7;
+    static final int MAX_CAMERA_COUNT = 14;
     /** Retained off-grid U cell (pushed UDP RTP, #87). */
     static final int U_CELL = PAGE_SIZE;
     /** Multi-view cells: one page of slots and the U cell. */
@@ -187,6 +187,22 @@ public class Decoder extends Activity
     private int gridPage;
     private boolean gridAutoRotate;
     private int gridAutoRotateSeconds;
+    /** Single-view camera rotation uses the same interval as grid-page rotation. */
+    private final Runnable singleCameraTick = this::rotateSingleCamera;
+    private void rotateSingleCamera() {
+        if (quadEnabled || udpViewShown || !gridAutoRotate || gridAutoRotateSeconds <= 0) return;
+        int next = mActive;
+        for (int n = 0; n < MAX_CAMERA_COUNT; n++) {
+            next = (next + 1) % MAX_CAMERA_COUNT;
+            if (mEnabled[next] && mHosts[next] != null && !mHosts[next].isEmpty()
+                    && !mHosts[next].equals(DEFAULT_URL)) break;
+        }
+        if (next != mActive) {
+            mActive = next;
+            saveSettings();
+        }
+        scheduleSingleCameraRotation();
+    }
     /** Gap around every grid tile, in density-independent pixels. */
     private int gridPaddingDp;
     private String gridLayout = "auto";
@@ -231,6 +247,8 @@ public class Decoder extends Activity
     private boolean arrowRepeated;
     /** The multi-view cell a long OK or Menu acts on, -1 before the first key. */
     private int quadSelected = -1;
+    private boolean returnToGridOnBack;
+    private boolean settingsOpen;
     /** A frame around each cell, shown on the selected one for a while after a key. */
     private final View[] quadSelectFrames = new View[CELL_COUNT];
     private final Runnable hideQuadSelection = () -> showQuadSelection(false);
@@ -453,10 +471,14 @@ public class Decoder extends Activity
         }
         if (slot == mActive && !quadEnabled) return;
         if (quadEnabled) {
-            // Exit quad mode and switch to selected camera
-            stopQuad();
             mActive = slot;
+            returnToGridOnBack = true;
+            // Keep the last grid frame on top while the selected camera warms up.  Stopping
+            // the grid and exposing the new SurfaceView immediately produced a black flash
+            // on Rockchip devices while the first key frame was still being decoded.
+            stopQuadForTransition();
             saveSettings();
+            waitForSingleTransitionFrame();
             return;
         }
         mActive = slot;
@@ -541,7 +563,8 @@ public class Decoder extends Activity
             return;
         }
         StringBuilder sb = new StringBuilder();
-        int port = DebugServer.get().port();
+        // All browser, debug, screenshot, and update routes are now served by 8081.
+        int port = ConfigServer.PORT;
         if (port == 0) sb.append("Web page: remote access off (Settings)");
         else for (String ip : NetInfo.addresses()) {
             if (sb.length() > 0) sb.append('\n');
@@ -667,6 +690,7 @@ public class Decoder extends Activity
 
     @Override
     public void onShowSettings() {
+        settingsOpen = true;
         menuManager.showUrlEditor(mActive, mHosts, mTransports, mRotates, mMirrors,
                 BootReceiver.enabled(this));
     }
@@ -754,8 +778,9 @@ public class Decoder extends Activity
         if (gridAutoRotateSeconds < 5 || gridAutoRotateSeconds > 3600) gridAutoRotateSeconds = 30;
         gridAutoRotate = gridAutoRotateSeconds > 0;
         gridLayout = pref.getString("grid_layout", "auto");
-        if (!(gridLayout.equals("auto") || gridLayout.equals("4x2")
-                || gridLayout.equals("3x2") || gridLayout.equals("3x3"))) gridLayout = "auto";
+        if (!(gridLayout.equals("auto") || gridLayout.equals("4x3")
+                || gridLayout.equals("4x2") || gridLayout.equals("3x2")
+                || gridLayout.equals("3x3"))) gridLayout = "auto";
         // Increase the legacy default so existing installations are not left with clipped tiles.
         gridPaddingDp = Math.max(12, pref.getInt("grid_padding_dp", 12));
         if (pref.getInt("grid_padding_dp", 12) < 12) {
@@ -902,9 +927,9 @@ public class Decoder extends Activity
             int padding = numberField(grid.get("padding_dp"), gridPaddingDp);
             Object layoutValue = grid.get("layout");
             String layout = layoutValue == null ? gridLayout : String.valueOf(layoutValue);
-            if (!(layout.equals("auto") || layout.equals("4x2")
+            if (!(layout.equals("auto") || layout.equals("4x3") || layout.equals("4x2")
                     || layout.equals("3x2") || layout.equals("3x3")))
-                return "grid.layout must be auto, 4x2, 3x2, or 3x3";
+                return "grid.layout must be auto, 4x3, 4x2, 3x2, or 3x3";
             if (page < 1 || page > 2) return "grid.page must be 1 or 2";
             if (rotate < 0 || rotate > 3600) return "grid.auto_rotate_seconds must be 0..3600";
             if (padding < 0 || padding > 40) return "grid.padding_dp must be 0..40";
@@ -1048,7 +1073,10 @@ public class Decoder extends Activity
         edit.apply();
 
         applyActiveCamera();
-        if (quadEnabled) return;
+        if (quadEnabled) {
+            scheduleSingleCameraRotation();
+            return;
+        }
 
         listenerGen++;
         if (rtspClient != null) {
@@ -1069,6 +1097,7 @@ public class Decoder extends Activity
         configureClient();
         startListener();
         rtspClient.start();
+        scheduleSingleCameraRotation();
     }
 
     // ====================== Status overlay ======================
@@ -1205,6 +1234,37 @@ public class Decoder extends Activity
         mSurface.setVisibility(View.VISIBLE);
     }
 
+    /** Stop grid decoders but retain their last rendered frame as a transition cover. */
+    private void stopQuadForTransition() {
+        quadContainer.removeCallbacks(quadStatsTick);
+        stopQuadAudio();
+        quadEnabled = false;
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putBoolean("quad_enabled", false).apply();
+        if (quadCells != null) {
+            for (QuadCell cell : quadCells) if (cell != null) cell.stop();
+            quadCells = null;
+        }
+        // The grid stays visible above the single SurfaceView until that view has a frame.
+        mSurface.setVisibility(View.VISIBLE);
+        quadContainer.setVisibility(View.VISIBLE);
+    }
+
+    /** Replace the retained grid cover only after the selected single view has rendered. */
+    private void waitForSingleTransitionFrame() {
+        final long deadline = SystemClock.uptimeMillis() + 6000L;
+        final Runnable[] check = new Runnable[1];
+        check[0] = () -> {
+            if (singleRenderedWithin(250) || SystemClock.uptimeMillis() >= deadline) {
+                quadContainer.setVisibility(View.GONE);
+                removeClearOverlay();
+                return;
+            }
+            quadContainer.postDelayed(check[0], 80L);
+        };
+        quadContainer.post(check[0]);
+    }
+
     /** Switches the eight-slot page without changing single-view/direct VIEW behavior. */
     private void switchGridPage(int page) {
         if (!quadEnabled || udpViewShown) return;
@@ -1215,16 +1275,22 @@ public class Decoder extends Activity
         buildQuadGrid(quadGridSize(mHosts, DEFAULT_URL));
         clearQuadViews(); createQuadCells();
         scheduleGridPageRotation();
-        Toast.makeText(this, "Camera page " + (gridPage + 1), Toast.LENGTH_SHORT).show();
     }
 
     private void scheduleGridPageRotation() {
         quadContainer.removeCallbacks(gridPageTick);
+        quadContainer.removeCallbacks(singleCameraTick);
         if (quadEnabled && gridAutoRotate && gridAutoRotateSeconds > 0)
             quadContainer.postDelayed(gridPageTick, gridAutoRotateSeconds * 1000L);
     }
 
     private final Runnable gridPageTick = () -> switchGridPage(1 - gridPage);
+
+    private void scheduleSingleCameraRotation() {
+        quadContainer.removeCallbacks(singleCameraTick);
+        if (!quadEnabled && !udpViewShown && gridAutoRotate && gridAutoRotateSeconds > 0)
+            quadContainer.postDelayed(singleCameraTick, gridAutoRotateSeconds * 1000L);
+    }
 
     /**
      * Seen on an Android 10 TV box: after the window briefly lost visibility (a task brought
@@ -1284,6 +1350,7 @@ public class Decoder extends Activity
         if (size == 1) rowCounts = new int[]{1};
         else if ("3x2".equals(gridLayout)) rowCounts = new int[]{3, 3};
         else if ("3x3".equals(gridLayout)) rowCounts = new int[]{3, 3, 3};
+        else if ("4x3".equals(gridLayout) || "auto".equals(gridLayout)) rowCounts = new int[]{4, 3};
         else rowCounts = new int[]{4, 4};
         int cameraIndex = 0;
         for (int row = 0; row < rowCounts.length; row++) {
@@ -1353,7 +1420,8 @@ public class Decoder extends Activity
                 stats.setVisibility(View.GONE);
                 FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.WRAP_CONTENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+                        FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+                // Keep status away from the friendly camera name, which remains bottom-left.
                 sp.setMargins(dp(2), dp(2), dp(2), dp(2));
                 cell.addView(stats, sp);
                 quadStats[idx] = stats;
@@ -1480,6 +1548,7 @@ public class Decoder extends Activity
             quadCells[i] = new QuadCell(i, url, mode, quadViews[i], framePool, mUserAgent,
                     index -> runOnUiThread(() -> removeQuadOverlay(index)),
                     i == U_CELL ? "" : mFallbackIps[slot]);
+            if (i != U_CELL) quadOfflineSinceMs[i] = SystemClock.elapsedRealtime();
             quadCells[i].setSlotTurn(i != U_CELL ? mRotates[slot] : -1);
             quadCells[i].setSlotMirror(i != U_CELL && mMirrors[slot]);
             // Start feeds immediately; delayed startup made the grid visibly populate too slowly.
@@ -1815,6 +1884,14 @@ public class Decoder extends Activity
                 if (i != U_CELL) c.probeReachability(now);
                 if (i != U_CELL) checkTelnetRecovery(gridPage * PAGE_SIZE + i, c.isConnected()
                         && !c.isPaused() && c.inFps() <= 0 && c.outFps() <= 0, now);
+                // A session can remain in "connecting" while DNS or RTSP is stuck and never
+                // emit a disconnected callback. Do not leave a bare black tile forever: after
+                // the normal grace period, show the same state watermark used after a loss.
+                if (i != U_CELL && !quadHadFrame[i] && quadOfflineSinceMs[i] > 0
+                        && SystemClock.elapsedRealtime() - quadOfflineSinceMs[i]
+                        >= QUAD_OFFLINE_GRACE_MS) {
+                    showQuadOverlay(i);
+                }
                 if (i != U_CELL && quadHadFrame[i] && !quadLossPending[i]) {
                     if (c.isConnected()) {
                         // A real decoded frame is authoritative: clear a stale status layer
@@ -2285,7 +2362,7 @@ public class Decoder extends Activity
                     c = new Snapshots.Cell();
                     c.slot = i == U_CELL ? 0 : i + 1;
                     StreamProbe.Result r = probeResult(i);
-                    c.label = probeText(i, now);
+                    c.label = i == U_CELL ? probeText(i, now) : cameraName(i);
                     c.ok = r != null && r.ok;
                 } else if (udpViewShown) {
                     c = snapshotCell(U_CELL);
@@ -2481,6 +2558,7 @@ public class Decoder extends Activity
                 boolean u = i == U_CELL;
                 int slot = gridPage * PAGE_SIZE + i;
                 c.put("slot", u ? "U" : slot + 1);
+                if (!u) c.put("name", cameraName(slot));
                 QuadCell cell = cells[i];
                 if (cell == null) {
                     c.put("video", false);
@@ -3611,8 +3689,16 @@ public class Decoder extends Activity
                 if (!okDown) return true;
                 okDown = false;
                 if (!okHeld && !event.isCanceled() && !menuManager.isPopupShowing()) {
-                    menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
-                            mVersion, BuildConfig.GIT_HASH, mHosts);
+                    if (quadEnabled && !udpViewShown) {
+                        ensureQuadSelected();
+                        int selected = quadSelected;
+                        int slot = gridPage * PAGE_SIZE + selected;
+                        if (selected != U_CELL && slot >= 0 && slot < CAM_COUNT
+                                && mEnabled[slot]) onSwitchCamera(slot);
+                    } else {
+                        menuManager.showMenu(findViewById(R.id.decoder), quadEnabled, mActive,
+                                mVersion, BuildConfig.GIT_HASH, mHosts);
+                    }
                 }
                 okHeld = false;
                 return true;
@@ -3670,8 +3756,18 @@ public class Decoder extends Activity
 
     @Override
     public void onBackPressed() {
+        if (settingsOpen) {
+            settingsOpen = false;
+            if (menuManager.isPopupShowing()) menuManager.dismissPopup();
+            return;
+        }
         if (menuManager.isPopupShowing()) { menuManager.dismissPopup(); return; }
         if (udpViewShown) { leaveUdpView(); startStreams(); return; }
+        if (isSingleView() && returnToGridOnBack) {
+            returnToGridOnBack = false;
+            startQuad();
+            return;
+        }
         // The TV remote's Back button is the Settings shortcut on the home/grid page.
         // Do not exit the launcher or silently switch modes; users can leave via the
         // Settings dialog/menu when they actually intend to.

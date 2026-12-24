@@ -58,6 +58,7 @@ final class ConfigServer {
             String[] first = head.split("\\n", 2)[0].trim().split(" ");
             if (first.length < 2) { reply(s, 400, "Bad request\n", "text/plain"); return; }
             String path = first[1].split("\\?", 2)[0]; int len = headerInt(head, "Content-Length");
+            String query = first[1].contains("?") ? first[1].substring(first[1].indexOf('?') + 1) : "";
             boolean apkUpdate = "POST".equals(first[0]) && "/update.apk".equals(path);
             int limit = apkUpdate ? ApkUpdateManager.maxBytes() : MAX_BODY;
             if (len < 0 || len > limit) { reply(s, 413, "Body too large\n", "text/plain"); return; }
@@ -73,6 +74,9 @@ final class ConfigServer {
                 if (image == null) reply(s, 503, "No preview\n", "text/plain");
                 else reply(s, 200, image, "image/jpeg");
             }
+            else if ("GET".equals(first[0]) && isEmbeddedDebugPath(path)) {
+                DebugServer.get().serve(s.getOutputStream(), path, query);
+            }
             else if (apkUpdate) {
                 String result = ApkUpdateManager.install(App.context, body);
                 reply(s, result.startsWith("update staged") ? 200 : 400, result + "\n", "text/plain");
@@ -83,6 +87,13 @@ final class ConfigServer {
                 reply(s, error == null ? 200 : 400, error == null ? get() : "{\"error\":" + DebugServer.toJson(error) + "}", "application/json");
             } else reply(s, 404, "Not found\n", "text/plain");
         } catch (IOException | RuntimeException e) { Log.w("OpenIPCDecoder", "Config request failed: " + e.getMessage()); }
+    }
+
+    private static boolean isEmbeddedDebugPath(String path) {
+        return "/snapshot.jpg".equals(path) || "/grid.mjpeg".equals(path)
+                || "/control".equals(path) || "/log".equals(path)
+                || "/report.txt".equals(path) || "/jieli-frame.jpg".equals(path)
+                || "/jieli-dropped.bin".equals(path);
     }
 
     private String get() {
@@ -150,8 +161,8 @@ final class ConfigServer {
                 + "<section class=card><h2>Cameras</h2><div id=cameras class=cameras></div></section>"
                 + "<details id=settings class=card><summary>Settings</summary><p class=status>Detailed configuration is available below. Credentials are redacted on GET; enter them explicitly before saving.</p><textarea id=editor></textarea><p><button onclick=load()>Load</button><button class=primary onclick=save()>Save</button></p><pre id=saveStatus class=status></pre></details>"
                 + "<details class=advanced><summary>Advanced</summary><p><a class=button href=/stats.json target=_blank>Live stats</a><a class=button href=/logs target=_blank>Logs</a><button onclick=debugOpen('/report.txt')>Report</button><button onclick=debugOpen('/snapshot.jpg')>Snapshot</button><button onclick=control('restream')>Force restream</button><button onclick=control('decoder_restart')>Restart decoder</button></p></details>"
-                + "<script>const preview=document.getElementById('preview'),state=document.getElementById('state'),cameras=document.getElementById('cameras');let config={},cycling=true;function debug(action){return 'http://'+location.hostname+':8085/control?action='+action}"
-                + "function debugOpen(path){window.open('http://'+location.hostname+':8085'+path,'_blank')}function control(action){window.open(debug(action),'_blank')}function go(path){window.open('http://'+location.hostname+':8085'+path,'_blank')}async function load(){let r=await fetch('/config');config=await r.json();editor.value=JSON.stringify(config,null,2);renderCameras();saveStatus.textContent='Loaded'}function renderCameras(){let list=config.cameras||config.camera||[];if(!Array.isArray(list))list=Object.values(list);cameras.innerHTML=list.map((c,i)=>{let n=c.name||c.title||('Camera '+(i+1));return '<div class=camera onclick=control(\"camera:'+(i+1)+'\")><strong>'+(i+1)+'. '+n+'</strong><small>Click to open</small></div>'}).join('')||'<div class=status>No cameras configured</div>'}"
+                + "<script>const preview=document.getElementById('preview'),state=document.getElementById('state'),cameras=document.getElementById('cameras');let config={},cycling=true;function debug(action){return '/control?action='+action}"
+                + "function debugOpen(path){window.open(path,'_blank')}function control(action){window.open(debug(action),'_blank')}function go(path){window.open(path,'_blank')}async function load(){let r=await fetch('/config');config=await r.json();editor.value=JSON.stringify(config,null,2);renderCameras();saveStatus.textContent='Loaded'}function renderCameras(){let list=config.cameras||config.camera||[];if(!Array.isArray(list))list=Object.values(list);cameras.innerHTML=list.map((c,i)=>{let n=c.name||c.title||('Camera '+(i+1));return '<div class=camera onclick=control(\"camera:'+(i+1)+'\")><strong>'+(i+1)+'. '+n+'</strong><small>Click to open</small></div>'}).join('')||'<div class=status>No cameras configured</div>'}"
                 + "async function save(){try{let r=await fetch('/config',{method:'PUT',headers:{'Content-Type':'application/json'},body:editor.value});saveStatus.textContent=await r.text();load()}catch(e){saveStatus.textContent=e}}document.getElementById('cycle').onclick=()=>{cycling=!cycling;cycle.textContent='Auto-cycle: '+(cycling?'on':'off')};setInterval(()=>{preview.src='/preview.jpg?t='+Date.now();if(cycling)fetch(debug('page_up')).catch(()=>{})},3000);load()</script></body></html>";
     }
 }
